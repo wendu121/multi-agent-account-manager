@@ -1,0 +1,52 @@
+# [local] 本地增强 CI：类型检查 + Rust 单元测试
+# 新增文件（L0），不改动上游任何 workflow。本地无 runner，首次实跑需 push 后在 Actions 页确认。
+name: local-ci
+
+on:
+  push:
+    branches: ["local-enhance"]
+  pull_request:
+    branches: ["local-enhance", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    name: tsc --noEmit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+
+  rust-tests:
+    name: cargo test --lib (windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: 构建前端产物（tauri frontendDist = ../dist 必须存在）
+        run: |
+          npm ci
+          npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: cargo test --lib
+        run: cargo test --lib --manifest-path src-tauri/Cargo.toml

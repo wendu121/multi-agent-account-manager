@@ -1,6 +1,6 @@
-# VERIFICATION.md — local-enhance（M1–M4：F1 去重 / F2 时区 / F3 代理池观测）
+# VERIFICATION.md — local-enhance（M1–M6：F1 去重 / F2 时区 / F3 代理池观测 / E1 去官方化 / B2 #129）
 
-基线：upstream `f06b40e`，分支 `local-enhance`。本文件覆盖截至本次提交的全部改动（含独立审议第 1 轮 BLOCK、第 2 轮 PASS 后的修订）。
+基线：upstream `f06b40e`，分支 `local-enhance`。本文件覆盖截至本次提交的全部改动（含独立审议第 1 轮 BLOCK、第 2 轮 PASS 后的修订，以及 M5 / M6）。
 
 ## 改动面
 
@@ -8,16 +8,18 @@
 |---|---|---|
 | L0 新增 | `src/extensions/local/{index,csv,dedupe,timezone,poolwatch}.ts` | 扩展本体 + 纯逻辑模块（F1/F2/F3） |
 | L0 新增 | `README-local.md` | 功能说明 + 出站请求清单（设计 §5 F2-5） |
-| L2 | `.gitignore` | 放行 `src/extensions/local/`（其余忽略规则不变） |
+| L0 新增 | `.github/workflows/local-ci.yml` | CI 门禁（`tsc --noEmit` + `cargo test --lib`），新文件，不改上游 workflow |
 | L2 | `src/extensions/index.ts` | `LOCAL_ONLY_EXTENSION_IDS` 加入 `local-enhance`，避免 `hasProExtensions()` 误判为 Pro 扩展 |
 | L2 | `src-tauri/tauri.conf.json` | CSP `connect-src` 增加 `https://ipinfo.io`（F2 查出口 IP 归属时区）。**该文件是 JSON，无法加 `// [local]` 注释标记，此处豁免说明** |
+| L2 | `src-tauri/src/session_manager/webview_lifecycle.rs` | M6 / #129：deferred cookie 清理加 `view_instance_id > 0` 守卫（`// [local] fix #129`）+ 1 个纯函数 + 1 个 `#[cfg(test)]` 模块，+24/-1（净 +23，预算 ≤30 行） |
 
-L2 预算 3/3 已用满；Rust 代码零改动。
+L2 预算 3/3 已用满（M6 用的是 M5 前回收 `.gitignore` 腾出的名额；`.gitignore` 已回到 upstream `f06b40e` 原样，新文件入库用 `git add -f src/extensions/local/<file>`）。
 
 ## 断言与验证方式
 
 - 离线断言：`.workbuddy/tests/local-enhance.test.mjs`（esbuild 打包 `src/extensions/local/index.ts`，stub 掉 `@tauri-apps/api/core` 的 `invoke` 与 `fetch`），**113 条**。
 - 静态：`npx tsc --noEmit` 通过；`npm run build` 通过。
+- Rust：`cargo test --lib` → **227 passed; 0 failed**（含 M6 新增 1 条）。
 - 实机（dev 窗口 PID 59624 / hwnd 6554770，社区版构建）：
   - F1 扫描重复 → 「没有发现重复账号」
   - F2 扫描缺时区 4 个 → 补时区成功 4 个 → 落库 `accounts.payload` 复核：haha(dwen)/kai(admin)/minmin → `America/Los_Angeles`，sky(nim) → `America/Chicago`，wendy(riqi) 无代理保持 `tz=None`
@@ -73,6 +75,8 @@ L2 预算 3/3 已用满；Rust 代码零改动。
 
 还原后复跑：`==== 113/113 PASS ====`。
 
+M6 的对照实验（#129 `view_instance_id > 0` 判定）在 Rust 侧，脚本不覆盖，手跑记录见下面 M6 节（用例 J）。
+
 补充（历史实测、非脚本产出）：F1 的 `hidesNativeWebview` 缺失曾在实机复现「切 tab 后原生账号 webview 盖住 stage」。
 
 ### 第 3 轮 PASS 之后的 delta（1 行）
@@ -96,8 +100,48 @@ L2 预算 3/3 已用满；Rust 代码零改动。
 
 **结论**：0 条官方服务请求；热更新无 URL 可拉（空串）；应用正常启动（窗口可见、进程存活）。
 
+## M6（B2 / issue #129：`.maam` 导入后误删 deferred cookie）
+
+**根因链（读源码核实，行号为 upstream `f06b40e`）**
+1. `cloud_sync.rs:1749` 导入 `.maam` 时，对未开过网页视图的账号调 `save_deferred_windows_cookies`，Cookie 只落在 `profiles/<uuid>/.deferred-sync-cookies.json`，**尚未**进 WebView2 磁盘库。
+2. 导入后立刻后台协议探活，走 `direct_chat.rs`（1010 / 1082 / 1144 / 1214 / 1288）与 `auth_providers.rs`（258 / 1717 / 2727）——**全部传 `view_instance_id = 0`**。
+3. `webview_lifecycle.rs` `apply_detected_metadata_locked:5727-5735`：`target.auth_state != Authenticated` → 置 `Authenticated` 且 `became_authenticated = true`（不看 `view_instance_id`）。
+4. `webview_lifecycle.rs:5907`（原 `if became_authenticated { … }`）→ `clear_deferred_windows_cookies(&pdir)` 把**唯一一份**待落盘 Cookie 删了；同块还清了 `windows_protocol_cookie_cache` / `sync_cookie_cache`。
+5. 之后协议调用读空 → 「未读取到登录 Cookie」。
+
+**`view_instance_id > 0` 语义核实**：同一函数体内已有 3 处同样写法作为先例——`5953/5969/6021` 的 `became_authenticated && key.provider_id.is_cue()/is_muse()/is_xiaodou() && view_instance_id > 0`；真实 WebView 路径传实值（`webview_lifecycle.rs:751` `vid`、`4908`/`5141` `view_instance_id`、`4239` 移动端事件 `view_instance_id`），协议路径传 `0`。
+
+**改动**（`src-tauri/src/session_manager/webview_lifecycle.rs`，`git diff --numstat` = `24 1`）
+```rust
+/// [local] fix #129: 仅真实 WebView（view_instance_id > 0）登录成功才清理 deferred cookie
+pub(super) fn should_clear_deferred_cookies(became_authenticated: bool, view_instance_id: u64) -> bool {
+  became_authenticated && view_instance_id > 0
+}
+// 调用点
+if Self::should_clear_deferred_cookies(became_authenticated, view_instance_id) { /* 原清理块不动 */ }
+```
+- 判定逻辑仍只有 1 处（设计约束）；抽成纯函数只为让对照实验可断言。
+- 其它 `clear_deferred_windows_cookies` 调用点（`accounts_proxy.rs:2400` flush 成功、`:2551`、`:3076` 删除账号、`:3241`、`notes_desktop_tools.rs:3385`、`webview_lifecycle.rs:5544` 登出）**未动**，语义不变。
+
+**验证**
+- 单测：`cargo test --lib local_should_clear_deferred` → `test result: ok. 1 passed; 0 failed; 226 filtered out`
+  - 断言：`!should_clear(true, 0)`（协议探活不清）、`should_clear(true, 1)`、`should_clear(true, 42)`（真实 WebView 仍清）、`!should_clear(false, 7)`
+- 全量：`cargo test --lib` → `test result: ok. 227 passed; 0 failed; 0 ignored`
+- 构建：社区版 debug `env -u DIEHAO_SERVER_URL -u DIEHAO_PRO_PUBLIC_KEY_B64 -u MAAM_RELAY_URL npm run tauri -- build --debug --no-bundle --config src-tauri/tauri.desktop.conf.json` → `exit=0`，产物 `src-tauri/target/debug/multi-agent-account-manager.exe`
+- **未执行**：issue 的实机 5 步复现（导入真 `.maam` → 立即协议对话）。本地没有可用的、含真实平台 Cookie 的 `.maam` 样本，故该验收项只到「判定层单测 + 对照实验」，标 未执行。
+
+**对照实验（M6，J）**：把 `should_clear_deferred_cookies` 函数体改回 `became_authenticated`（= 回退 `view_instance_id > 0` 判定）→ 跑 `cargo test --lib local_should_clear_deferred`：
+```
+thread 'session_manager::webview_lifecycle::local_tests::local_should_clear_deferred_cookies_only_for_real_webview' panicked at src\session_manager\webview_lifecycle.rs:6105:5:
+assertion failed: !SessionManager::should_clear_deferred_cookies(true, 0)
+test result: FAILED. 0 passed; 1 failed
+```
+还原后复跑 → `test result: ok. 1 passed; 0 failed`。断言对判定有鉴别力。
+
 ## 已知限制 / 未覆盖
 
+- **#129 实机链路未跑**（见 M6「未执行」）：只验到判定层，导入→对话的端到端回归待在真样本上补。
+- `.github/workflows/local-ci.yml` 未在 GitHub Actions 实跑（本地无 runner），首次 push 后需看 Actions 结果。
 - 修订（B1 组级开关、F2 二次确认、合并后重扫、顺序兜底归属）只跑了离线断言，**未在 dev 窗口重新点一遍实机**。
 - 手工 singbox 链接（`vless://…`）的节点测活结果无法回填（Rust 只返回 label），这些节点会一直显示「未测」，消息里报 unmatched。
 - F3 的自动测活（5min 定时）未做长时间实机观察，仅以逻辑断言覆盖条件分支（`poolAuto` / `poolActiveTab` / `visibilityState` / 间隔）。

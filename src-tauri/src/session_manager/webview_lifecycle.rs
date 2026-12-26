@@ -6058,6 +6058,11 @@ impl SessionManager {
     )
   }
 
+  /// [local] fix #129: 仅真实 WebView（view_instance_id > 0）登录成功才清理 deferred cookie
+  pub(super) fn should_clear_deferred_cookies(became_authenticated: bool, view_instance_id: u64) -> bool {
+    became_authenticated && view_instance_id > 0
+  }
+
   #[allow(clippy::too_many_arguments)]
   pub(super) async fn apply_detected_metadata(
     self: &Arc<Self>,
@@ -6086,7 +6091,9 @@ impl SessionManager {
       )
     };
 
-    if became_authenticated {
+    // [local] fix #129: 协议探活也会以 view_instance_id = 0 调到这里并把 became_authenticated 置真，
+    // 此时不能清 deferred cookie —— 那是导入 .maam 后唯一一份待落盘的 Cookie。仅真实 WebView 登录成功才清。
+    if Self::should_clear_deferred_cookies(became_authenticated, view_instance_id) {
       self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
       self.invalidate_sync_cookie_cache(&base_account_key(&key));
       let pdir = {
@@ -6272,5 +6279,21 @@ impl SessionManager {
     }
 
     (became_authenticated, needs_cookie_check)
+  }
+}
+
+#[cfg(test)]
+mod local_tests {
+  use super::*;
+
+  #[test]
+  fn local_should_clear_deferred_cookies_only_for_real_webview() {
+    // 协议探活（view_instance_id = 0）即使 became_authenticated 也不清 deferred cookie（#129）
+    assert!(!SessionManager::should_clear_deferred_cookies(true, 0));
+    // 真实 WebView 登录成功仍清理（不破坏原语义）
+    assert!(SessionManager::should_clear_deferred_cookies(true, 1));
+    assert!(SessionManager::should_clear_deferred_cookies(true, 42));
+    // 未登录成功一律不清
+    assert!(!SessionManager::should_clear_deferred_cookies(false, 7));
   }
 }

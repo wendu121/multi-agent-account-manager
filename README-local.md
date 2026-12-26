@@ -1,7 +1,10 @@
 # 本地增强（local-enhance）说明
 
 自用 fork 的增强层，全部代码位于 `src/extensions/local/`（L0，新文件）。
-上游核心文件只动了 3 个（L2）：`.gitignore`、`src/extensions/index.ts`、`src-tauri/tauri.conf.json`。Rust 零改动。
+上游核心文件只动了 3 个（L2，预算上限 3）：`src/extensions/index.ts`、`src-tauri/tauri.conf.json`、`src-tauri/src/session_manager/webview_lifecycle.rs`（仅 1 处 `// [local] fix #129` 守卫 + 1 个纯函数 + 1 个 `#[cfg(test)]` 模块）。
+
+> 上游 `.gitignore` 忽略了 `src/extensions/local/`，本 fork 不改 `.gitignore`（省 L2 名额）：
+> 该目录下**新增文件**入库时用 `git add -f src/extensions/local/<file>`（已跟踪文件的改动照常 `git add`）。
 
 ## 功能
 
