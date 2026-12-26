@@ -327,4 +327,70 @@
 - 本轮新增段落中的数字与时间均为 job 级 wall-clock（含 checkout / setup / cache），与 `Finished ... in 4m 51s`（编译）和 `finished in 7.91s`（测试执行）口径不同但无矛盾，文档已把 6m51s 挂在 job 上、7.91s 挂在日志行上，口径自洽。
 - 上一轮 5.5 的三条非阻断建议（行数口径 25→+24/-1、先例行号 `5942` 应删、`local-ci.yml` 需 `git add`）在本轮未动，仍属可选项。
 
+## 第 7 轮（M7 同步演练记录，docs-only）
+
+**结论：PASS**
+
+### 7.1 增量边界
+
+`git status --short` → 仅 ` M VERIFICATION.md`（无未跟踪夹带、无代码/配置改动）。
+
+`git diff VERIFICATION.md`：`1 file changed, 24 insertions(+)`，唯一 hunk `@@ -142,6 +142,30 @@`，新增「## M7 上游同步演练（合成上游提交，非真实 upstream 变更）」整节，位置在「## 已知限制 / 未覆盖」之前，无删改既有行、无其它措辞改动 → docs-only 成立。
+
+### 7.2 upstream 真实增量
+
+| 命令 | 实测 |
+| --- | --- |
+| `git fetch upstream` | 无新 ref 输出 |
+| `git rev-parse --short upstream/main` | `f06b40e` |
+| `git rev-parse upstream/main` | `f06b40e028e9517d05b0f5421d0a078e90f18844` |
+| `git merge-base HEAD upstream/main` | `f06b40e028e9517d05b0f5421d0a078e90f18844` |
+| `git rev-list --count HEAD..upstream/main` | `0` |
+
+fork 基线即 `f06b40e`、真实增量 0 → 文档「真实同步没有可演练的增量」属实。演练前 `git worktree list` 仅主工作区、`git branch` 无 `m7-local`/`m7-sim-upstream` → 文档「已删除」属实。
+
+### 7.3 合成上游 + rebase 复现（临时 worktree，全程实测）
+
+1. `git worktree add --detach ../_m7_wt upstream/main` → `f06b40e`；`git switch -c m7-sim-upstream`。
+2. 合成提交 `4e12401`（5 文件 +10/-2）：`src/extensions/index.ts` 的 `hasProExtensions(requiredIds?: readonly string[])`、`src-tauri/tauri.conf.json` CSP 末尾追加 ` https://api.github.com`、`webview_lifecycle.rs` 在 `if became_authenticated {` 块 `invalidate_sync_cookie_cache(...)` 后重复插一行、`README.md` 加一行、新增 `src/extensions/pro_new_ext.ts` —— 与文档描述逐条一致。
+3. `git switch -c m7-local local-enhance && git rebase m7-sim-upstream`：
+
+| 提交 | 结果 |
+| --- | --- |
+| `f8c0594`（3 个 L2 挂点） | `CONFLICT (content)`：`src-tauri/tauri.conf.json`、`src/extensions/index.ts`；`webview_lifecycle.rs` 不在该提交 |
+| `8eb15c9`（#129 + CI） | 自动合并，`webview_lifecycle.rs` 无冲突：`if Self::should_clear_deferred_cookies(...) {` 内 `invalidate_sync_cookie_cache(...)` 出现 2 行（守卫 + 上游新行共存） |
+| `1a86950`（VERIFICATION 补录） | 无冲突 |
+| 结果 | `Successfully rebased and updated refs/heads/m7-local.` |
+
+**冲突文件数 = 2**（`index.ts` 1 处、`tauri.conf.json` 1 处），3 个 L2 文件中 2 个冲突、`webview_lifecycle.rs` 自动合并、L0 文件零冲突 —— 与文档冲突表逐行吻合。
+
+### 7.4 回归数字复现
+
+| 项 | 文档声称 | 实测 | 判定 |
+| --- | --- | --- | --- |
+| 首次手解多留一个 `}` | tsc `TS1128` | `src/extensions/index.ts(132,1): error TS1128: Declaration or statement expected.`，`TSC_EXIT=2` | ✔ |
+| 修掉后 `npx tsc --noEmit` | 0 | `TSC_EXIT=0`（worktree 用 `_winapi.CreateJunction` 把主仓 `node_modules` 挂进来） | ✔ |
+| `cargo test --lib`（`CARGO_TARGET_DIR=<主仓>/src-tauri/target`） | 227 passed | `test result: ok. 227 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.10s` | ✔ |
+| 净 diff `webview_lifecycle.rs` | 24/1 | `24 1` | ✔ |
+| 净 diff `tauri.conf.json` | 1/1 | `1 1` | ✔ |
+| 净 diff `index.ts` | 4/1 | `4 1` | ✔ |
+
+净 diff 用 `git diff --numstat m7-sim-upstream`（修掉多余 `}` 后）统计，三项均 ≤ 30 行；L0 新增文件（`local/*.ts` 等）全为 `A`，无上游行改动。
+
+### 7.5 冲突预算表述 vs `DESIGN-local-enhance.md`
+
+| 设计条款（§2.2 / §4） | 文档表述 | 判定 |
+| --- | --- | --- |
+| 分级 L0/L1/L2；L0 新增文件 ≈0 冲突 | 表里 L0 文件零冲突 | ✔ |
+| 活跃 L2 文件 ≤ 3 | 3 个 L2 文件（`index.ts` / `tauri.conf.json` / `webview_lifecycle.rs`），3/3 未超限 | ✔ |
+| 每个 L2 diff ≤ 30 行 | 24+1 / 1+1 / 4+1，最大 25 行 | ✔ |
+| 某项连续 2 次 rebase 非平凡冲突 → 降级 patch；连续 3 次 → 放弃 | 「2/3 个 L2 文件冲突，各 1 处、1–3 行判定/配置行；本次第 1 次且为合成演练，未触发降级」 | ✔ 口径一致（且把 1 行级冲突计为第 1 次属保守，不违背） |
+| L1 每次同步 ≤ 2 文件单行冲突 | 本次无 L1 文件 | ✔ |
+
+### 7.6 备注（不阻断）
+
+1. 设计 §2.2 要求 L2 改动「必须带 `// [local]` 标记」，但 `src-tauri/tauri.conf.json` 是 JSON、无法写 `//` 注释（当前该文件 `[local]` 命中 0 处，`index.ts` / `webview_lifecycle.rs` 均有）。属既有实现与设计口径的小偏差，建议设计补一句「JSON 配置除外，改由 `VERIFICATION.md` 登记」，不影响本轮 PASS。
+2. 复现环境首次 `git rebase --continue` 因未配 committer 身份失败，补 `-c user.name/-c user.email` 后正常；属本地环境因素，与文档无关。
+3. 复现后已按同一套清理流程收尾：`os.rmdir` 只删 junction → `git worktree remove --force` → `git branch -D m7-sim-upstream m7-local`；主仓 `git status --short` 仅剩 ` M VERIFICATION.md`，`node_modules` 完好。
+
 <!-- reviewed-by: independent-subagent -->

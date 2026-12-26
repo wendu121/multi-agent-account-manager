@@ -142,6 +142,30 @@ test result: FAILED. 0 passed; 1 failed
 ```
 还原后复跑 → `test result: ok. 1 passed; 0 failed`。断言对判定有鉴别力。
 
+## M7 上游同步演练（合成上游提交，非真实 upstream 变更）
+
+**现状**：`git fetch upstream` 后 `upstream/main` 仍是 `f06b40e`（与 fork 基线一致，`git rev-list --count HEAD..upstream/main` = 0），真实同步没有可演练的增量。
+
+**合成上游**（临时 worktree，基于 `f06b40e`，一个提交同时动我方 3 个 L2 文件 + 新文件）：
+1. `src/extensions/index.ts`：`hasProExtensions()` 改签名加 `requiredIds?: readonly string[]`（与我方改动同一行区域）
+2. `src-tauri/tauri.conf.json`：CSP `connect-src` 末尾追加 `https://api.github.com`（同一行）
+3. `src-tauri/src/session_manager/webview_lifecycle.rs`：在 `if became_authenticated {` 清理块里加一行 `invalidate_sync_cookie_cache(...)`（M6 守卫块内部）
+4. `README.md` 加一行；新增 `src/extensions/pro_new_ext.ts`
+
+**演练动作**：`git rebase <合成上游>`，把 `local-enhance` 的 3 个提交重放到合成上游上。
+
+| 文件 | 冲突 | 解决方式 |
+|---|---|---|
+| `src/extensions/index.ts` | 1 处（`hasProExtensions` 同函数） | 保留上游新签名 + 我方 `LOCAL_ONLY_EXTENSION_IDS` 过滤 |
+| `src-tauri/tauri.conf.json` | 1 处（同一行 CSP） | 以上游行为基，`connect-src` 末尾追加 `https://ipinfo.io` |
+| `src-tauri/src/session_manager/webview_lifecycle.rs` | 无（自动合并，守卫与上游新行共存） | — |
+| `README.md` / `pro_new_ext.ts` / `src/extensions/local/*.ts` 等 L0 | 无 | — |
+
+**解完冲突后的回归**：`npx tsc --noEmit` 0（首次手解 `index.ts` 多留了一个 `}`，被 tsc `TS1128` 抓到，修掉后才过 —— 「冲突解完必须跑 tsc」必要）；`cargo test --lib` → `227 passed; 0 failed`（共享 `CARGO_TARGET_DIR` 复用编译缓存）。
+**同步后 L2 净 diff**（相对合成上游）：`webview_lifecycle.rs` 24/1、`tauri.conf.json` 1/1、`index.ts` 4/1，均 ≤ 30 行。
+**冲突预算核对**：2/3 个 L2 文件冲突，各 1 处、都是 1–3 行判定/配置行；L0 零冲突。按设计「连续 2 次冲突降级 patch / 3 次放弃」，本次为第 1 次（且是合成演练），未触发降级。
+**清理**：演练分支 `m7-local` / `m7-sim-upstream` 与临时 worktree 已删除，主仓 `local-enhance` 未受影响。
+
 ## 已知限制 / 未覆盖
 
 - **#129 实机链路未跑**（见 M6「未执行」）：只验到判定层，导入→对话的端到端回归待在真样本上补。
