@@ -130,6 +130,10 @@ if Self::should_clear_deferred_cookies(became_authenticated, view_instance_id) {
 - 构建：社区版 debug `env -u DIEHAO_SERVER_URL -u DIEHAO_PRO_PUBLIC_KEY_B64 -u MAAM_RELAY_URL npm run tauri -- build --debug --no-bundle --config src-tauri/tauri.desktop.conf.json` → `exit=0`，产物 `src-tauri/target/debug/multi-agent-account-manager.exe`
 - **未执行**：issue 的实机 5 步复现（导入真 `.maam` → 立即协议对话）。本地没有可用的、含真实平台 Cookie 的 `.maam` 样本，故该验收项只到「判定层单测 + 对照实验」，标 未执行。
 
+**CI 实跑（push 后）**：`local-enhance` 推到 `origin` 触发 run [51928282368](https://github.com/wendu121/multi-agent-account-manager/actions/runs/51928282368)（head `8eb15c9`）→ **success**：
+- `tsc --noEmit`（ubuntu-latest）✓ 15s
+- `cargo test --lib`（windows-latest）✓ 6m51s，日志：`test session_manager::webview_lifecycle::local_tests::local_should_clear_deferred_cookies_only_for_real_webview ... ok`、`test result: ok. 227 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.91s`
+
 **对照实验（M6，J）**：把 `should_clear_deferred_cookies` 函数体改回 `became_authenticated`（= 回退 `view_instance_id > 0` 判定）→ 跑 `cargo test --lib local_should_clear_deferred`：
 ```
 thread 'session_manager::webview_lifecycle::local_tests::local_should_clear_deferred_cookies_only_for_real_webview' panicked at src\session_manager\webview_lifecycle.rs:6105:5:
@@ -141,7 +145,6 @@ test result: FAILED. 0 passed; 1 failed
 ## 已知限制 / 未覆盖
 
 - **#129 实机链路未跑**（见 M6「未执行」）：只验到判定层，导入→对话的端到端回归待在真样本上补。
-- `.github/workflows/local-ci.yml` 未在 GitHub Actions 实跑（本地无 runner），首次 push 后需看 Actions 结果。
 - 修订（B1 组级开关、F2 二次确认、合并后重扫、顺序兜底归属）只跑了离线断言，**未在 dev 窗口重新点一遍实机**。
 - 手工 singbox 链接（`vless://…`）的节点测活结果无法回填（Rust 只返回 label），这些节点会一直显示「未测」，消息里报 unmatched。
 - F3 的自动测活（5min 定时）未做长时间实机观察，仅以逻辑断言覆盖条件分支（`poolAuto` / `poolActiveTab` / `visibilityState` / 间隔）。

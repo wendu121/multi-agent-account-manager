@@ -288,4 +288,43 @@
 3. **`local-ci.yml` 尚未 `git add`**：当前是 `??` 未跟踪；它在 `.github/workflows/` 下不受忽略，普通 `git add .github/workflows/local-ci.yml` 即可，别漏进提交（`VERIFICATION.md` 已把它列为 L0 新增）。
 4. **`rust-cache` 写法可对齐上游**：本文件 `workspaces: src-tauri`，上游 `release.yml:102` 用 `workspaces: ./src-tauri -> target`。两者等价（缺省 target 即 `<path>/target`），想完全一致可照抄上游写法；另 `externalBin`（sing-box）只出现在 `tauri.desktop.conf.json`，`cargo test --lib` 不编桌面包，CI 不拉 sidecar 二进制不影响。
 
+## 第 6 轮（CI 证据补录，docs-only）
+
+**结论：PASS**
+
+### 6.1 增量边界
+
+`git status --porcelain` 只有 `M VERIFICATION.md`（工作区唯一改动，无其它文件、无未跟踪夹带）。
+
+`git diff VERIFICATION.md` 逐块核对，只含两处：
+1. `@@ -130,6 +130,10 @@` 新增 4 行（1 个空行 + 1 段 CI 实跑记录 3 行）：run 链接、head、success、`tsc` 15s、`cargo test` 6m51s 与两条日志行。
+2. `@@ -141,7 +145,6 @@` 删除 1 行：`已知限制` 里的「`.github/workflows/local-ci.yml` 未在 GitHub Actions 实跑（本地无 runner），首次 push 后需看 Actions 结果。」
+
+无代码/配置/依赖改动，无其它文档措辞改写 → docs-only 成立。
+
+### 6.2 与真实 run 逐项比对（均带 `--repo wendu121/multi-agent-account-manager`）
+
+| 文档声称 | 实测 | 判定 |
+| --- | --- | --- |
+| run `51928282368` | `gh run view 51928282368 --repo wendu121/... --json headSha,conclusion,url` → `8eb15c9c0ef144fb6c6b5e902fd8806069e01cf7` / `success` / `https://github.com/wendu121/multi-agent-account-manager/actions/runs/51928282368`（workflow `local-ci`，`2026-12-26T09:28:41Z`） | ✔ |
+| head `8eb15c9` | `headSha` 前缀 `8eb15c9` 一致 | ✔ |
+| success | `conclusion=success`，两 job 均 `success` | ✔ |
+| 链接 | URL 与文档内链接逐字一致 | ✔ |
+| `tsc --noEmit`（ubuntu-latest）✓ 15s | job `tsc --noEmit`：`09:28:47Z → 09:29:02Z` = 15s，`success` | ✔ |
+| `cargo test --lib`（windows-latest）✓ 6m51s | job `cargo test --lib (windows)`：`09:28:44Z → 09:35:35Z` = 6m51s，`success`（Runner: Windows Server 2025 / `windows-2025-vs2026`） | ✔ |
+| 日志 `local_should_clear_deferred_cookies_only_for_real_webview ... ok` | `--job 160551236610 --log` 中该行原样存在（`09:34:39.7007008Z`） | ✔ |
+| `test result: ok. 227 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.91s` | 日志 `09:34:45.0491858Z` 逐字一致；另有 `Finished \`test\` profile [unoptimized + debuginfo] target(s) in 4m 51s` | ✔ |
+
+### 6.3 分支跟踪
+
+`git branch -vv` → `* local-enhance 8eb15c9 [origin/local-enhance] fix(local): M6 修复 #129 误删 deferred cookie + 本地 CI 门禁`
+
+- 已跟踪 `origin/local-enhance` ✔
+- 本地 head `8eb15c9` 与 run 的 `headSha` 前缀一致，即被 CI 实跑的正是当前分支头 ✔
+
+### 6.4 备注（不阻断）
+
+- 本轮新增段落中的数字与时间均为 job 级 wall-clock（含 checkout / setup / cache），与 `Finished ... in 4m 51s`（编译）和 `finished in 7.91s`（测试执行）口径不同但无矛盾，文档已把 6m51s 挂在 job 上、7.91s 挂在日志行上，口径自洽。
+- 上一轮 5.5 的三条非阻断建议（行数口径 25→+24/-1、先例行号 `5942` 应删、`local-ci.yml` 需 `git add`）在本轮未动，仍属可选项。
+
 <!-- reviewed-by: independent-subagent -->
