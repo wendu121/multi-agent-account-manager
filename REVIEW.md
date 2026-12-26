@@ -1,0 +1,242 @@
+# REVIEW.md — local-enhance 独立审议
+
+**结论（第 4 轮）：PASS** — 第 3 轮 PASS 后的 delta（`socks://` 归类补齐）已核实：工作区 `poolwatch.ts` 的 `looksLikeSingboxLink` 正则补 `socks` 分支（`/^(https?|socks|socks4a?|socks5h?)$/i`），与 Rust `parse_manual_singbox_node` 对齐；测试补 `socks://1.1.1.1:1080` 用例，实跑断言 113/113 PASS。无阻断项。第 4 轮短记录见文末「第 4 轮确认」。
+
+> 第 3 轮结论 **PASS**（4 条小改逐条核实、`tsc` 0、断言 113/113、`cf.py` 十项对照一致）；第 2 轮 **PASS**（已解决第 1 轮阻断 B1）；第 1 轮 **BLOCK**（阻断 B1：F1 弱判据组默认参与删除、无组级开关）。前几轮记录原样保留在下方，作为处置对照。
+
+---
+
+# 第 1 轮记录（结论：BLOCK）
+
+阻断项只有 1 条（F1 删除路径缺「按组勾选/排除」且无备份提示，属不可逆数据操作，违反设计 §5 F1-2 / §5 F1-6）；其余为建议与吹毛求疵，不阻断。
+
+---
+
+## 1. 审议范围
+
+- 仓库：`E:/第二电脑/account diedao/multi-agent-account-manager`，分支 `local-enhance`，基线 `f06b40e`
+- 审议对象（`git status --short` 暂存区 8 个文件 + 1 个未跟踪文件）：
+
+| 文件 | 状态 | 说明 |
+|---|---|---|
+| `src/extensions/local/index.ts` (772 行) | A | 扩展本体（F1/F2/F3 + 两个 tab） |
+| `src/extensions/local/dedupe.ts` (106) | A | 去重纯逻辑 |
+| `src/extensions/local/timezone.ts` (87) | A | IP→时区纯逻辑 + 校验 |
+| `src/extensions/local/poolwatch.ts` (135) | A | 池观测纯逻辑 + 脱敏 |
+| `src/extensions/local/csv.ts` (27) | A | CSV 导出 |
+| `.gitignore` | M | 放行 `src/extensions/local/` |
+| `src/extensions/index.ts` | M | `LOCAL_ONLY_EXTENSION_IDS` + `hasProExtensions()` |
+| `src-tauri/tauri.conf.json` | M | CSP `connect-src` 加 `https://ipinfo.io` |
+| `VERIFICATION.md` | ?? 未跟踪 | 验证记录 + 对照实验 |
+
+- 对照设计文档：`E:/第二电脑/account diedao/DESIGN-local-enhance.md` v1.1（`index.ts` 头部自述「设计见工作区 DESIGN-local-enhance.md v1.1」，故以其为规格）
+
+## 2. 实际执行的命令与结果
+
+| 命令 | 结果 |
+|---|---|
+| `git diff --cached --stat` | 8 files changed, 1134 insertions(+), 2 deletions(-)；核心文件仅 `.gitignore`(2) / `src/extensions/index.ts`(5) / `src-tauri/tauri.conf.json`(1) |
+| `git diff --cached --name-only -- src-tauri/src` | 空 → **Rust 零改动**，确认 |
+| `npx tsc --noEmit` | 退出码 0，无输出（通过） |
+| `node .workbuddy/tests/local-enhance.test.mjs` | `==== 84/84 PASS ====`，退出码 0 |
+| `python .workbuddy/tools/cf.py`（自行复跑对照实验） | A 83/84（`poolTab.hidesNativeWebview = true` 红）；B 83/84（`providerId=generic` 红）；C 82/84（两条打码断言红）；D 82/84（两条 statusKey 断言红）；还原后 84/84 绿 —— **与 VERIFICATION.md 记录逐条一致** |
+| `git check-ignore -v src/extensions/local/index.ts src/extensions/local/newfile.ts` | 退出码 1、无输出 → 反忽略生效，新文件不会被 `.gitignore` 吞掉 |
+| `git diff --name-only`（cf.py 后） | 空 → 脚本已把工作区原样还原，无残留改动 |
+
+### 逐项核查结论
+
+1. **L2 预算**：核心文件改动 = 3（`.gitignore` / `src/extensions/index.ts` / `src-tauri/tauri.conf.json`），**≤ 3 合规**；每文件 diff 1–5 行 ≤ 30；Rust 零改动。`// [local]` 标记：`index.ts`、`.gitignore` 有；`tauri.conf.json` 是 JSON 无法写注释（可接受）。
+2. **XSS**：`ctx.escapeHtml` 实测为 `src/i18n.ts:35` 的 `escapeHtml`（转义 `& < > " '`，含双引号），由 `buildDesktopExtensionContext` 注入。全文逐行核对 `index.ts` 的模板插值：所有来自 snapshot / invoke / fetch 的字段（`alias`、`accountEmail`、`groupName`、`uuid`、`pool.name`、节点 `label`、`st.message`、`exitIp`、`timezone`、`state.message` 内的 `String(err)`）**均经过 `esc()`**；`data-cmd-payload="${esc(group.key)}::${esc(a.uuid)}"`、`title="${esc(st.message)}"` 亦在转义范围内；未转义的插值只剩常量、数字、颜色值。**未发现 XSS 注入点**。
+3. **`batch_remove_accounts`**：两次点击确认（首次 `confirmApply=true` 仅改按钮文案并 `rerender`，二次才 `invoke`；测试第 131–132 行断言「第一次点未调用 invoke」通过）。**确认机制存在**。但见阻断项。
+4. **`rename_account`**：`index.ts:278-290` 只传 `timezone`，`proxyUrl/proxyPoolId/proxyPoolNodeId/proxyViaRelay/proxyRelayUrl/proxySkipSystemProxy/groupName` 全为 `null`，参数名与 `src-tauri/src/lib.rs:131` 签名逐一对齐（camelCase→snake_case）。核对 `accounts_proxy.rs:829 update_account_settings`：`Option::None` 分支均走「不修改」路径（`raw_proxy_pool_id` 为 None 且 `proxy_update` 为 None 时不动 `proxy_url`；`proxy_via_relay` 为 None 且非池/非直连时不动），**不会误清代理配置**。唯一副作用见「建议 2」。
+5. **`test_proxy_pool` / `test_account_proxy` 参数**：`providerId / rawProxies / subscriptionNodes / bypassTun / enableIpv6` ↔ Rust `provider_id / raw_proxies / subscription_nodes / bypass_tun / enable_ipv6`；`providerId / proxyUrl / accountUuid / proxyPoolId / proxyPoolNodeId / proxyViaRelay / proxyRelayUrl / proxySkipSystemProxy` ↔ Rust 同名 snake_case。`AccountKey`（`storage.rs:912`）与 `SubscriptionNode`（`storage.rs:953`）均 `#[serde(rename_all = "camelCase")]`，前端传 `{providerId, uuid}` 与 camelCase 节点对象可被反序列化；`ProxyPoolNodeTestResult`（`session_manager/mod.rs:195`）也是 camelCase，与 `poolwatch.PoolTestResult` 对齐。`providerId: "generic"` 在 `accounts_proxy.rs:1591` 有显式分支（回落 `muse` + 无 target_url），**非无效值**。四个命令均在 `src-tauri/capabilities/manager.json` 白名单内（`allow-rename-account` / `allow-batch-remove-accounts` / `allow-test-account-proxy` / `allow-test-proxy-pool`），webview label 校验为 `manager`，扩展渲染在 manager webview 内，一致。
+6. **代理凭据打码**：`poolwatch.maskProxy` 用 `//([^:@/]+):([^@/]+)@` → `//***:***@`，覆盖 `user:pass@` 形式；UI 表格用 `esc(n.label)`，`st.message` 走 Rust 侧文案（实测为「节点不可用: …」「连接被重置」，不含 URL）。**但**见「建议 4」（vless 类 UUID 链接与 CSV 导出未脱敏）。
+7. **时区校验一致性**：`timezone.ts:isValidIanaTimezone` 与 `platform.rs:236 parse_account_timezone` 规则逐条相同（≤64、字符集、UTC/GMT 特判、必须含 `/`、禁止首尾 `/`、`//`、`..`）。
+8. **对照实验真实性**：脚本可复跑、4 条回退全部产生预期变红断言、还原后 84/84，**非事后编造**。
+
+---
+
+## 3. 发现的问题
+
+### 阻断（必须修）
+
+**B1. F1 合并路径没有「按组勾选 / 排除某组」的能力，弱判据（同别名）组与强/中判据组一并被删除；执行前也没有设计要求的备份提示。**
+
+- 位置：`src/extensions/local/index.ts:175-208`（`applyMerge`）、`:544-589`（`renderGroupCard`）、`:612-618`（合并按钮）
+- 事实：`applyMerge` 遍历 `state.groups` 全量执行，`for (const g of state.groups) { if (g.strength === "strong") continue; ... batch_remove_accounts }`。UI 只允许对每组「设为保留」，**没有任何跳过/排除某组的开关**——用户一旦点确认，所有组的多余账号都会被删。
+- 与设计冲突：设计 §5 F1-2 明确「键 C（弱）：同 providerId + alias 相同 → **仅提示，必须人工勾选**」；§5 F1-6「操作前提示先 `export_sync_bundle` 导出 `.maam` 备份」。实现两条都没有。
+- 风险：`alias` 是用户可自由填写的字段，多个不同账号共用一个别名（例如都叫「claude」）会被归入 weak 组，默认保留最早创建者、其余全删；`batch_remove_accounts` 会同时清 cookie 缓存、cue/hark/dot 会话与 profile 目录（`accounts_proxy.rs:2921+`），应用内不可撤销；且 snapshot 无 cookie 字段（设计 §3 实测基线），删掉即丢登录态。
+- 必须修：①弱判据组默认不参与删除，或给每个组一个「参与合并」勾选（默认 weak=off），`applyMerge` 只处理被勾选的组；②执行前至少弹一次「先导出 `.maam` 备份」的显式确认（或直接调 `export_sync_bundle` 生成一份再删）。
+
+### 建议
+
+1. **F2 写时区只有单次点击，没有二次确认**（`index.ts:749-751` `local:tz-apply` 直接 `applyTz`）。删除有二次确认、写时区没有，与本次核查项不符；且 `applyTz` 用的是 `tz-scan` 时的候选快照，循环内只按 `providerId+uuid` 重新找账号，**不复查 `account.timezone` 是否仍为空**（`index.ts:236-239`）——扫描后用户手动设了时区，再点「补时区」会被覆盖，与 UI 文案「只补空时区，不覆盖已有值」不符。建议加一次确认 + 写入前 `if (account.timezone && account.timezone.trim()) continue;`。
+2. **`rename_account` 的 `alias` 传参会把 `auto_alias` 置 false**：`index.ts:281` 传 `alias: account.alias ?? ""`，Rust `update_account_settings:868-874` 在 `alias` 非空时无条件 `updated.auto_alias = false`。即「补时区」会顺带关掉账号的自动别名标记。传 `alias: ""` 即可（Rust 侧 `alias.is_empty() && raw_timezone.is_none()` 才报错，`timezone` 有值时允许空 alias，且空 alias 不进入该分支），不动 alias/auto_alias。
+3. **`applyMerge` 丢弃 `batch_remove_accounts` 返回值，合并后状态不刷新**：`index.ts:191` `await invoke<ManagerSnapshot>(...)` 未接返回值，`state.groups` 与 `ctx.snapshot.accounts` 都不更新（对比 `applyTz:291` 至少回写了 `accounts`）。后果：列表仍显示已删账号与「疑似重复 N 组」；再点一次合并会重复 `invoke` 已删 key，Rust 返回 `Err("未找到匹配的账号记录")`（`accounts_proxy.rs:2971`），界面变成「合并完成（0 组…）失败 N 项」。建议照 `applyTz` 回写 `ctx.snapshot.accounts` 并重新 `doScan`（或清空 groups）。
+4. **凭据脱敏只覆盖 `user:pass@` 一种形式，且 CSV 导出完全不打码**：
+   - `poolwatch.maskProxy` 对 `vless://<uuid>@host:port?...`、`socks5://user@host`、`?password=xxx`/`?token=xxx` 这类不匹配正则，节点 `label` 会原样显示 UUID/口令（`listPoolNodes:47`）。
+   - `exportCsv:164` 直接写 `a.proxyUrl ?? ""`，把 `user:pass@` 原文明文写进 CSV 文件——UI 打码、导出不打码，前后不一致。
+   - 建议：`maskProxy` 额外处理「userinfo 无冒号」与 query 中的 `password/token/uuid`；CSV 的 `proxyUrl` 列改用 `maskProxy`。
+5. **F3 自动测活首次会在无点击的情况下触发**：`state.poolLastRunMs` 初始 0（`index.ts:89`），定时器 30s 一跳，`Date.now() - 0 < 300000` 为假 → 打开「池观测」tab 后最多 30 秒就会对全部池全量测活（50 节点规模即 50 次探测），而 UI 只说「自动测活：开（每 5 分钟）」。建议首次渲染时把 `poolLastRunMs = Date.now()` 初始化为当前时间，首次自动测活落在 5 分钟后。
+6. **F3 手填节点的状态键在「端口范围 / 模板 / 手工 singbox 链接」下必然对不上**：`mapResultsToStatuses:87` 用 `raw:${r.proxy}`，而 `listPoolNodes:47` 用原始整行 `raw:${t}`。Rust `test_proxy_pool` 会先把 raw 行经 `expand_proxy_pool_entries`（`session_manager/mod.rs:3027`，`host:1080-1085` 会展开成多条）与 `resolve_proxy_url_template`（`platform.rs:711`，含 `{session}` 等占位符会被替换）处理，手工 vless 行则走 `manual:` 分支返回 `node_id=None` + `proxy=label`。这几种情况下状态永远落到「未测」，`tested += nodes.length` 也虚高。建议对 raw 节点按「输入顺序」而非字符串匹配归档（或按 `expand` 前的原始行做 join）。
+7. **F2 设计里两条隐私/配置项没落地**：设计 §5 F2-1 要求设置区开关 + IP 服务可配（当前写死 `https://ipinfo.io`），§5 F2-5 要求「出站请求清单写入 README-local」——仓库与工作区都没有 `README-local`。另外出口 IP 会明文发给第三方 ipinfo.io，无任何开关/提示，且 CSP 为此全局放行了 `https://ipinfo.io`（`tauri.conf.json`，对 manager webview 全站生效）。建议至少补一份出站请求说明，并在 UI 上标注会请求 ipinfo。
+8. **F1 未按设计做字段合并**：设计 §5 F1-5 要求执行时用 `rename_account`（alias）/`batch_set_account_group`（groupName）把保留项缺的字段补齐，实现只删除、不合并（更安全，但与设计不符，建议在 VERIFICATION 或注释里显式记为「有意收敛」）。
+
+### 吹毛求疵
+
+- `pickDefaultKeep` 排序与设计 §5 F1-3 不一致：设计是「非空字段数最多者，并列取 `createdAtMs` 最早」，实现是先按 `createdAtMs` 最早、再按有无邮箱、再按 alias 长度（`dedupe.ts:82-91`）。
+- 差异预览表缺设计 §5 F1-4 要求的 `timezone / proxyPoolId / quotaText` 列（`renderGroupCard` 只有 alias/email/groupName/createdAt/uuid）。
+- `hasProExtensions()` 改成白名单排除后，若将来上游 Pro 构建也带 `src/extensions/local/` 扩展，Pro 入口（`gateway` / `进行中任务` / 批量创建等 9 处）会被一起关掉。自用 fork 可接受，但建议用「仅当本地扩展是唯一扩展时排除」之类的判定，减少语义漂移。
+- `tauri.conf.json` 是 JSON，无法加设计 §2.2 要求的 `// [local]` 标记；可在 VERIFICATION 的改动面表格里显式注明豁免。
+- `csv.ts` 未做 CSV 公式注入防护（`= + - @` 开头字段在 Excel 打开时可能被求值），数据源是本人账号别名/邮箱，风险低。
+- 工作区里 200+ 个 `src-tauri/permissions/autogenerated/*.toml` 在 `git status` 显示为 ` M`，但 `git diff --name-only` 为空（纯 CRLF/LF 状态噪声，无内容差异）；提交前注意别被 `git add -A` 卷进去造成无意义 diff。
+- `VERIFICATION.md` 目前是未跟踪状态（`?? VERIFICATION.md`），按治理门禁应与代码同批入库。
+- 未覆盖项（VERIFICATION 已自陈）：F3 5 分钟自动测活未做长时间实机观察；F2 补时区后不自动重扫候选。
+
+---
+
+## 4. 与 VERIFICATION.md 的一致性核对
+
+| VERIFICATION 声明 | 本次实测 | 结论 |
+|---|---|---|
+| 84 条离线断言 | `84/84 PASS` | 一致 |
+| `npx tsc --noEmit` 通过 | 退出码 0 | 一致 |
+| 对照实验 A/B/C/D 分别 83/83/82/82 且还原后 84 | 复跑 `cf.py` 输出完全一致 | 一致，脚本真实 |
+| L2 预算 3/3、Rust 零改动 | `git diff --cached` 核实为 3 个核心文件、`src-tauri/src` 空 | 一致 |
+| F2 只补空时区、不覆盖已有值 | 扫描阶段成立；执行阶段缺复查（建议 1） | 部分成立 |
+
+---
+
+# 第 2 轮复审（修订后）
+
+**结论：PASS**（不阻断提交；下列建议建议本轮顺手改掉 2 条文案/脚本订正）
+
+修订后的改动面：`git diff --cached --stat` = 10 files changed, 1410 insertions(+), 2 deletions(-)——`.gitignore`(2) / `README-local.md`(28) / `VERIFICATION.md`(67) / `src-tauri/tauri.conf.json`(1) / `src/extensions/index.ts`(5) / `local/csv.ts`(27) / `dedupe.ts`(106) / `index.ts`(860) / `poolwatch.ts`(228) / `timezone.ts`(87)。L2 仍为 3/3（`.gitignore`、`src/extensions/index.ts`、`tauri.conf.json`），Rust 零改动（`git diff --cached --name-only -- src-tauri/src` 空）。
+
+## 5.1 本轮实际执行的命令与真实输出
+
+| 命令 | 实测输出 |
+|---|---|
+| `git diff --cached --stat` | 10 files changed, 1410 insertions(+), 2 deletions(-)（明细见上） |
+| `git diff --name-only` / `--ignore-cr-at-eol` | 均 0 行；`git status --short` 里 200+ 条 ` M src-tauri/permissions/autogenerated/*.toml` 仍是 CRLF 状态噪声，无内容差异（与第 1 轮一致） |
+| `npx tsc --noEmit` | 退出码 0，无输出 |
+| `node .workbuddy/tests/local-enhance.test.mjs` | `==== 109/109 PASS ====`，退出码 0 |
+| `python .workbuddy/tools/cf.py` | A 108/109（1 红）· B 108/109（1 红）· **C `PATTERN NOT FOUND`（未执行）** · D **104/109（5 红）** · E 94/109（15 红）· F 108/109（1 红）· G 106/109（3 红）· H 107/109（2 红）· I 107/109（2 红）· 还原后 109/109；退出码 0 |
+| `md5sum -c`（cf.py 后） | 5 个 `local/*.ts` 全部 OK；`git diff --name-only` = 0 → 脚本已原样还原工作区 |
+
+## 5.2 第 1 轮问题处置核实（读代码 + 跑断言，不只看自述）
+
+**B1（阻断）→ 已解决（②仅部分完成，降级为建议 1）**
+
+- `defaultIncluded()`（index.ts:123-125）：`g.strength !== "strong" && g.strength !== "weak"` → 强/弱判据都不默认参与，只有 medium 默认参与。✔
+- `mergeInclude` Map + `adoptScanGroups()`（:137-145）：每次扫描按默认值重建 `keep` / `mergeInclude`；`groupIncluded()` 只认 `=== true`，键缺失即不参与（安全默认）；`includedGroups()` 是 `applyMerge` 与统计的唯一入口（:128-134）。✔
+- UI：`renderGroupCard`（:623-632）每组一个 `local:toggle-group` 开关，strong 组只显示「同 UUID，无需合并」不给开关；统计行 `已勾选参与合并 N / M 组，将删除 K 个账号`（:702），M 只数非 strong 组；合并按钮只在 `removableCount > 0` 时渲染（:683-687）。✔
+- `applyMerge`（:203-238）：只遍历 `includedGroups()`；接住 `batch_remove_accounts` 返回值并回写 `ctx.snapshot.accounts`（`ctx.snapshot` 就是 `buildDesktopExtensionContext` 传入的实时 `snapshot` 对象，main.ts:4112-4114，所以主列表也会刷新）；失败按组收集进 `errors` 不中断；`finally` 里 `busy=false` / `confirmApply=false`；结束后 `adoptScanGroups(scanDuplicates(...))` 重扫，杜绝「重复点合并重复 invoke 已删 key」。✔
+- 断言侧：`第一次点合并 未调用 invoke`、`第二次点合并 -> 调用 batch_remove_accounts 2 次`、`删除的是未被保留的 u2 / u3`、`合并后快照账号剩 2 个（u1/u4）`、`合并后不再有参与合并开关` 全绿；对照实验 E（把 `defaultIncluded` 放宽为「非 strong 都参与」）15 条断言变红 → 该判定有真实鉴别力，不是自证。✔
+- 残留：设计 §5 F1-6「操作前提示先 `export_sync_bundle` 导出 `.maam` 备份」仍未落地，UI 只写「合并前请先导出 CSV 报告留档」（:678），而 CSV 是重复组清单、**不能恢复账号**，措辞有误导（应用内已有「导出加密备份（.maam）」入口，main.ts:12413）。降级理由：不可逆风险的主路径（弱判据组默认被删、一次点击删全部）已封死，现在删除必须逐组显式勾选 + 两次点击，`export_sync_bundle` 又要求 `passphrase` 参数（lib.rs:2533）不适合静默调用；但文案应指向 `.maam` 而不是 CSV。
+
+**建议 1（F2 二次确认 + 写入前复查）→ 已解决**
+
+- `local:tz-apply`（:831-838）：首点只置 `tzConfirm=true` 并 rerender，二点才 `applyTz`；`doTzScan`(:250)、`applyTz` finally(:345)、`tz-reset`(:851) 都会清 `tzConfirm`。对照实验 I（去掉确认）→ 2 条断言红。✔
+- `applyTz` 写入前 `if ((account.timezone ?? "").trim()) continue;`（:272），复查的是 `ctx.snapshot.accounts` 的实时值（不是扫描快照）；对照实验 G（删掉复查）→ 3 条断言红，其中 `只测了 1 个账号的出口 IP` 说明复查发生在测 IP 之前，省掉了无谓探测。✔
+- `remainingTzCandidates()`（:351-357）+ 按钮条件（:395-406）：补完即隐藏，断言 `写完后候选剩余 0 -> 隐藏补时区按钮` 绿。✔
+- 页面写明出站目标 `https://ipinfo.io/<ip>/json` 且「仅 IP，不带任何账号信息」（:392）。✔
+
+**建议 2（alias 传 ""）→ 已解决**，并回读 Rust 双确认：`accounts_proxy.rs:846-853` 的「别名不能为空」校验在 `raw_timezone.is_some()` 时放行；`:867-875` 只有 `!alias.is_empty()` 才改 `alias` 并置 `auto_alias=false`。传 `""` 确实既不动别名也不关自动别名。对照实验 F 变红验证了该断言有鉴别力。✔
+
+**建议 3（applyMerge 丢弃返回值 / 不重扫）→ 已解决**（见 B1 条目）。✔
+
+**建议 4（脱敏）→ 基本解决**
+
+- `maskProxy`（poolwatch.ts:38-43）：`//user:pass@` → `//***:***@`，`//user@` → `//***@`，`[?&](password|passwd|pass|pwd)=` → `=***`（`gi`）。三条 replace 的顺序正确（第一条产物 `***:***` 含冒号，不会被第二条 `[^:@/]+@` 二次命中）。`listPoolNodes` 的 label 与 `exportCsv` 的 proxyUrl 列都走它（index.ts:192）。✔
+- 残留（吹毛求疵）：三条 replace 都没加 `/g`，一行里第二个凭据（如 `?password=a&password=b`）只遮第一个；`?token=` / `?uuid=` 未覆盖。
+
+**建议 5（F3 首测即跑）→ 已解决**：`poolLastRunMs: Date.now()`（:96），定时器判据 `Date.now() - poolLastRunMs < poolIntervalMs` 成立 → 首次自动测活在加载满 5 分钟后。✔
+
+**建议 6（端口范围 / 手工节点归属）→ 结构已修，但与真实 Rust 返回仍有两处对不上**（详见「建议 2」「建议 3」）：`expandRawProxyCandidates` + 三级归属 + 同节点聚合 + `unmatched` 如实计数，且对照实验 H 有鉴别力（2 红）。✔/⚠
+
+**建议 7（出站清单 / 开关）→ 部分解决**：`README-local.md` 已写出站请求清单（ipinfo 一行 + 测活复用官方 `test_proxy_pool`）；开关与 IP 服务可配仍未做，VERIFICATION 已如实记为待办。✔（可接受）
+
+**建议 8（不做 alias/groupName 字段合并）→ 已在 `README-local.md`「已知限制」写明有意收敛。** ✔
+
+## 5.3 本轮新发现
+
+### 建议（不阻断提交，建议本轮顺手改）
+
+1. **`.maam` 备份提示仍缺，且现有文案把不可恢复的 CSV 说成「留档」**（index.ts:678）。设计 §5 F1-6 要「操作前提示先 `export_sync_bundle` 导出 `.maam` 备份」。`export_sync_bundle` 已在 `capabilities/manager.json:148` 白名单内（`lib.rs:2533`，必填 `passphrase`），应用内已有「导出加密备份（.maam）」入口（main.ts:12413）。最小改法：把文案改成「合并前请先在『同步』里导出加密备份（.maam）；CSV 只是清单，不能恢复账号」。一行文案即可消除误导。
+
+2. **手工 singbox 节点的「label 归属」在真实返回下永远不会命中**（poolwatch.ts:149、159）。Rust 侧手工节点走 `test_subscription_nodes_temp`：`node_id = "manual:<raw>"` → `accounts_proxy.rs:1645-1646` 把 `node_id` 置 `None`，`proxy` 填 **label**，而 label 是 `singbox_sidecar.rs:3571/3622` 的 `format!("[{}] {}", protocol.to_ascii_uppercase(), node.name)`（形如 `[VLESS] h.example`），**不是**脱敏后的 URL 行。前端 `labelIndex` 的键是 `maskProxy(raw)`，两者不可能相等 → 这类节点必然计入 `unmatched`、永远显示「未测」。测试 12.8c 喂的是自造的 `proxy: manualNodes[0].label`，所以断言绿是假象。`README-local.md:26` 与 `VERIFICATION.md:37` 的「手工 singbox 链接按脱敏 label 匹配」与事实不符。建议：代码行为已经如实报 `unmatched`（不误导用户），把文档从「已修」改为「手工 singbox 节点无法归属，会在消息里报 N 条无法对应」即可；若要真修，labelIndex 需按 `[PROTOCOL] name` 建键（前端拿不到 `node.name`，成本高）。
+
+3. **手填代理行会被 Rust 规范化，规范化后与前端 key 对不上**。`expand_proxy_pool_entries`（session_manager/mod.rs:3027-3070）对每条直接代理都做 `format_account_proxy(parse_account_proxy(candidate))`：`1.2.3.4:8080` → `http://1.2.3.4:8080`；`http://h:8080/` → 去尾斜杠；`socket5://` / `socks://` → `socks5://`；`http://1.2.3.4` → 补 `:80`；带 path 的被重建掉。`test_proxy_pool` 返回的 `proxy` 就是这个规范化结果（`accounts_proxy.rs:1609-1622`），而前端节点键是用户原文 `raw:<原文>`，`expandRawProxyCandidates` 只做字符串展开、不做规范化。后果：只要原文不是规范形式（含 `1.2.3.4:8000-8002` 这种无 scheme 的范围写法），精确/展开两级都命中不了 → 落 `unmatched`、节点永远「未测」。建议二选一：①`expandRawProxyCandidates` 之后补一层与 Rust 等价的规范化（补 scheme、去尾斜杠、`socket5/socks→socks5`、补默认端口）；②对直接代理改用「按发送顺序」归属——`rawProxies` 是我们按 `nodes` 顺序拼的，Rust `for proxy in direct_proxies` 后按 `tasks` 顺序 `await` 收集（`accounts_proxy.rs:1601-1631`）保序，可按结果下标回填，顺带把范围展开也修掉。②更稳。
+
+4. **`VERIFICATION.md` 对照实验表有 2 行已不可复现**：
+   - C 行：`cf.py:13-15` 的 pattern 还是旧的单行 `return (raw ?? "").replace(/\/\/([^:@/]+):([^@/]+)@/, "//***:***@");`，`maskProxy` 改成三连 replace 后匹配不到，本次实跑输出 `[C. maskProxy 不再打码] PATTERN NOT FOUND in src/extensions/local/poolwatch.ts`，实验**根本没执行**，而 VERIFICATION 仍写「107/109、两条红」。
+   - D 行：VERIFICATION 写「107/109、4 条」，本次实跑是 **104/109、5 条红**（`statusKey` 改动现在还会带红 `端口范围 3 条结果聚合到 1 个节点`、`手工 singbox 节点按脱敏 label 归属`）。
+   - 建议：把 cf.py 的 C 用例改成替换整段 `maskProxy` 函数体（或匹配新的第一行 replace），重跑一次，再按实测更新 C/D 两行的数字与断言名。其余 A/B/E/F/G/H/I 与实测逐条一致（含 E 的 94/109、15 条红）。
+
+### 吹毛求疵
+
+- 二次确认的「已上膛」状态没有超时，也不在切 tab 时清除：`confirmApply` / `tzConfirm` 是模块级 state，`enhanceTab` 没有 `onDeselect`。点一次后切走再切回，按钮仍显示「再点一次确认…」，此时一次点击即可删/写。加 `onDeselect(){ state.confirmApply = false; state.tzConfirm = false; }` 或 30s 超时更稳。
+- `local:reset`（:820-827）没清 `state.mergeInclude`，留下与 `state.groups` 脱节的键（下次 `adoptScanGroups` 会 clear，无实际影响，纯洁癖）。
+- `applyMerge` 结束后重扫会把用户勾选重置回默认（weak → 不参与）：若某组删除失败、或用户先只勾了 weak 组，重扫后勾选丢失。方向保守可接受，可在合并消息里补一句「已重新扫描，勾选已按默认重置」。
+- `attributePoolResults` 聚合时「全部成功」分支用 `r.message ?? cur.message` 取最新而非首个，同节点多端口时 message 不稳定（都是成功文案，无实质影响）。
+- `runPoolTests` 空池早退分支（:462-466）不更新 `poolLastRunMs`，无池时定时器每 5 分钟空跑一次 `rerender`。
+- `maskProxy` 三条 replace 缺 `/g`（见建议 4 残留）。
+- 无候选时命令面板项「本地增强：按出口 IP 补时区」仍可点，会白走一次「已确认但 0 候选 → 成功 0 个」；无害。
+- `VERIFICATION.md` 的「109 条断言」「E 的 94/109」等数字与实测一致，但「已知限制」里应补一条：手工 singbox 节点与非常规格式手填代理无法归属（见建议 2/3）。
+
+## 5.4 与 VERIFICATION.md 的一致性核对（第 2 轮）
+
+| VERIFICATION 声明 | 本次实测 | 结论 |
+|---|---|---|
+| 109 条离线断言 | `109/109 PASS` | 一致 |
+| `npx tsc --noEmit` 通过 | 退出码 0 | 一致 |
+| 对照实验 A/B/E/F/G/H/I | 逐条一致（A 1 红、B 1 红、E 94/109 15 红、F 1 红、G 3 红、H 2 红、I 2 红） | 一致 |
+| 对照实验 C「107/109」 | `PATTERN NOT FOUND`，未执行 | **不一致**（建议 4） |
+| 对照实验 D「107/109、4 条」 | 104/109、5 条红 | **不一致**（建议 4） |
+| 「手工 singbox 链接按脱敏 label 匹配」 | 真实 Rust 返回 label 形如 `[VLESS] name`，对不上 | **不成立**（建议 2） |
+| 「修订只跑离线断言、未重跑实机」 | 本次也只做离线复核 | 一致（仍属未覆盖项） |
+| 出站请求清单已写 README-local | `README-local.md:15-22` 存在 | 一致 |
+
+---
+
+# 第 3 轮确认（轻量）
+
+**结论：PASS** — 第 2 轮 4 条建议的落地已逐条读代码核实，命令实跑与 `VERIFICATION.md` 表格逐条一致。无阻断项。
+
+## 6.1 实际执行的命令与真实输出
+
+| 命令 | 实测输出 |
+|---|---|
+| `npx tsc --noEmit` | 退出码 0，无输出 |
+| `node .workbuddy/tests/local-enhance.test.mjs` | `==== 113/113 PASS ====`，退出码 0 |
+| `python .workbuddy/tools/cf.py` | A 112/113(1 红) · B 112/113(1) · C 108/113(5) · D 107/113(6) · E 98/113(15) · F 112/113(1) · G 110/113(3) · H 111/113(2) · H2 112/113(1) · I 112/113(1) · 还原后 113/113；10 个用例全部命中 pattern，无 `PATTERN NOT FOUND` |
+| `md5sum -c`（cf.py 前后） | 5 个 `local/*.ts` 全部 OK → 脚本原样还原工作区 |
+| `git diff --name-only`（剔除 `permissions/autogenerated` 噪声） | 空；暂存区 10 files / 1455 insertions |
+
+## 6.2 delta 核实（读代码，非看自述）
+
+1. **`poolwatch.ts`**
+   - `maskProxy`（:38-43）三条 replace 均已加 `/g`，第三条扩到 `password|passwd|pass|pwd|token|uuid`（`gi`）；替换顺序仍正确（`***:***` 不会被第二条二次命中）。断言「覆盖 ?token= / ?uuid= 并全局替换」实测输出 `http://***:***@h?token=***&token=***&uuid=***`。✔
+   - `looksLikeSingboxLink`（:125-129）按 scheme 判；`ordered` 构造（:160-164）跳过订阅节点与 singbox 链接。✔
+   - 顺序兜底（:176）：`directIdx` 只在非订阅结果分支自增，订阅结果不消耗下标。✔
+   - 与 Rust 顺序核对：`test_proxy_pool` 先把全部直连代理按 `tasks` 顺序 `await` 收集（`accounts_proxy.rs:1601-1631`），订阅节点与手工 singbox 结果**追加在其后**（:1633-1664）→ `ordered`（仅直连）与结果数组前段一一对齐，兜底下标成立。✔
+   - 测试改成了真实 Rust 形状（`nodeId=null` + `proxy="[PROTOCOL] name"`）并断言 `statuses=0 unmatched=1`，不再自证。✔
+2. **`index.ts`**：F1 文案改指「导出加密备份（.maam）」（:679）；`local:reset` 清 `mergeInclude`（:829）；`enhanceTab.onDeselect` 清 `confirmApply` + `tzConfirm`（:731-735）；`local:tz-apply` 无剩余候选直接返回（:839）；空池早退刷新 `poolLastRunMs`（:463）。✔
+3. **`cf.py`**：C 用例已改为整段 `maskProxy` 函数体替换（:13-15），H 去掉兜底行（:24-25）、H2 把 `ordered` 的 `expandRawProxyCandidates` 换成不展开（:26-28）；实跑全部命中。✔
+4. **文档**：`VERIFICATION.md` 表格数字与本次实测逐行一致（含 C 的 5 条红、D 的「等 6 条」实测确为 6 条、H 2 条、H2 1 条）；`README-local.md:26-27` 与 `VERIFICATION.md:81` 已把「手工 singbox 对不上 → 未测 + unmatched」写成已知限制，与代码行为一致。✔
+
+## 6.3 残留吹毛求疵（不阻断，可不改）
+
+1. **`socks://` 归类前后端不一致**：Rust `parse_manual_singbox_node` 显式把 `socks://` 归为直连（`singbox_sidecar.rs:2272-2279`），前端 `looksLikeSingboxLink` 的正则 `^(https?|socks4a?|socks5h?)$` 漏了 `socks` → 该行被判成 singbox、不进 `ordered`，而 Rust 又把它规范化成 `socks5://…` 放进直连结果前段 → 该节点自己永远未测，且 `directIdx` 错位会把它的结果记到下一个直连节点头上。一行修法：正则补 `socks` 分支（`^(https?|socks4a?|socks5h?|socks)$`）。
+2. **`expand_proxy_pool_entries` 的 `seen` 去重会缩短结果数组**（`session_manager/mod.rs:3030-3072`）：池里若同时有 `1.2.3.4:8080` 与 `http://1.2.3.4:8080` 这类规范化后相同的两行，Rust 只返回 1 条，`ordered` 长度比结果多 1，后续下标整体错一位（只在这种重复写法下出现）。
+3. `local:tz-apply` 无候选早退不清 `tzConfirm`（按钮此时已隐藏，无害）；`labelIndex` 一级在真实返回下恒不命中（已是文档化的已知限制，属死代码但无害）。
+
+---
+
+# 第 4 轮确认（一行）
+
+**结论（第 4 轮）：PASS** — `socks://` 归类补齐：`poolwatch.ts` 的 `looksLikeSingboxLink` 正则补 `socks` 分支（`/^(https?|socks|socks4a?|socks5h?)$/i`），与 Rust `singbox_sidecar.rs:2270-2277` 的 `parse_manual_singbox_node` 对齐；测试补 `socks://1.1.1.1:1080` 用例，实跑 `node .workbuddy/tests/local-enhance.test.mjs` → `==== 113/113 PASS ====`。
+- 核实：`git diff -- src/extensions/local/poolwatch.ts`（工作区，未暂存）仅该行 + 注释变更；Rust 对 `http/https/socks/socks5/socks5h` 返回 `None`（直连），`parse_uri_line` 的 `"socks5"|"socks5h"|"socks"` 分支不认 `socks4/4a` → 前端正则判定与 Rust 一致。
+
+<!-- reviewed-by: independent-subagent -->

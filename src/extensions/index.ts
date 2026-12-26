@@ -120,8 +120,11 @@ export function getDesktopExtensions(): readonly DesktopExtension[] {
   return loadedExtensions;
 }
 
+// [local] local-enhance 是自用扩展，不能算作 Pro 扩展（避免误触发 gateway 等 Pro 入口）
+const LOCAL_ONLY_EXTENSION_IDS = new Set(["local-enhance"]);
+
 export function hasProExtensions(): boolean {
-  return loadedExtensions.length > 0;
+  return loadedExtensions.some((ext) => !LOCAL_ONLY_EXTENSION_IDS.has(ext.id));
 }
 
 export function getDesktopExtensionTabs(): DesktopExtensionTab[] {

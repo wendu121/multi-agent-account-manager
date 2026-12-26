@@ -31,3 +31,5 @@ src-tauri/src/extensions_local/
 src-tauri/capabilities/extensions-local.json
 src-tauri/tauri.desktop.pro.conf.json
 src/extensions/local/
+# [local] 自用扩展目录需要入库（上游默认忽略），显式反忽略
+!src/extensions/local/

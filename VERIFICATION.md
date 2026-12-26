@@ -1,0 +1,105 @@
+# VERIFICATION.md — local-enhance（M1–M4：F1 去重 / F2 时区 / F3 代理池观测）
+
+基线：upstream `f06b40e`，分支 `local-enhance`。本文件覆盖截至本次提交的全部改动（含独立审议第 1 轮 BLOCK、第 2 轮 PASS 后的修订）。
+
+## 改动面
+
+| 层 | 文件 | 说明 |
+|---|---|---|
+| L0 新增 | `src/extensions/local/{index,csv,dedupe,timezone,poolwatch}.ts` | 扩展本体 + 纯逻辑模块（F1/F2/F3） |
+| L0 新增 | `README-local.md` | 功能说明 + 出站请求清单（设计 §5 F2-5） |
+| L2 | `.gitignore` | 放行 `src/extensions/local/`（其余忽略规则不变） |
+| L2 | `src/extensions/index.ts` | `LOCAL_ONLY_EXTENSION_IDS` 加入 `local-enhance`，避免 `hasProExtensions()` 误判为 Pro 扩展 |
+| L2 | `src-tauri/tauri.conf.json` | CSP `connect-src` 增加 `https://ipinfo.io`（F2 查出口 IP 归属时区）。**该文件是 JSON，无法加 `// [local]` 注释标记，此处豁免说明** |
+
+L2 预算 3/3 已用满；Rust 代码零改动。
+
+## 断言与验证方式
+
+- 离线断言：`.workbuddy/tests/local-enhance.test.mjs`（esbuild 打包 `src/extensions/local/index.ts`，stub 掉 `@tauri-apps/api/core` 的 `invoke` 与 `fetch`），**113 条**。
+- 静态：`npx tsc --noEmit` 通过；`npm run build` 通过。
+- 实机（dev 窗口 PID 59624 / hwnd 6554770，社区版构建）：
+  - F1 扫描重复 → 「没有发现重复账号」
+  - F2 扫描缺时区 4 个 → 补时区成功 4 个 → 落库 `accounts.payload` 复核：haha(dwen)/kai(admin)/minmin → `America/Los_Angeles`，sky(nim) → `America/Chicago`，wendy(riqi) 无代理保持 `tz=None`
+  - F3 池观测 tab → 默认代理池 `节点 50 · 正常 0 · 失效 0 · 未测 50 · 绑定账号 4` → 全部测活 → `测活完成：50 个节点` / `正常 41 · 失效 9 · 未测 0`，失效行红色带原因「节点不可用: An error occurred in the delay test」
+  - 修订后（F1 弱判据默认不参与、F2 二次确认）仅离线断言覆盖，**未重跑实机点击**（见「已知限制」）
+
+## 独立审议处置（REVIEW.md）
+
+### 第 1 轮 BLOCK 项
+
+| 审议项 | 处置 |
+|---|---|
+| 阻断 B1：弱判据组默认参与删除、无组级开关 | 已修：`defaultIncluded()` 弱判据默认不参与；每组加「参与合并 / 不参与合并」开关（`local:toggle-group`）；统计与删除只算已勾选组；合并按钮文案提示先在应用内「导出加密备份（.maam）」 |
+| 建议 1：F2 无二次确认、不复查时区 | 已修：`tzConfirm` 两次点击；`applyTz` 写入前复查时区仍为空，非空跳过；按钮只显示「待补」数量，全部补完后隐藏 |
+| 建议 2：`rename_account` 回传 alias 会关 `auto_alias` | 已修：`alias` 改传 `""`（Rust `!alias.is_empty()` 才改别名） |
+| 建议 3：`applyMerge` 丢弃返回值、不重扫 | 已修：回写 `ctx.snapshot.accounts`，合并后 `adoptScanGroups(scanDuplicates(...))` 重扫 |
+| 建议 4：脱敏只覆盖 `user:pass@`；CSV 明文 | 已修：`maskProxy` 增加 `//user@`、`?password=`/`?token=`/`?uuid=`（全局替换）；CSV 的 proxyUrl 列走 `maskProxy` |
+| 建议 5：F3 首次 30s 即自动测活 | 已修：`poolLastRunMs` 初始化为 `Date.now()`（加载后满 5 分钟才首次自动跑） |
+| 建议 6：端口范围 / 手工节点结果对不上 key | 已修：`expandRawProxyCandidates` 按 Rust 规则展开端口范围；`attributePoolResults` 三级归属（精确 → 展开 → 返回顺序兜底），同节点多条聚合；对不上的计入 `unmatched` 并在消息中如实报出 |
+| 建议 7：F2 开关/可配 IP 服务未做；出站清单未写 | 出站清单已写 `README-local.md`；IP 服务开关与可配**未做**（记为待办） |
+| 建议 8：未做 alias/groupName 字段合并 | 有意收敛，已在 `README-local.md`「已知限制」写明 |
+
+### 第 2 轮复审（PASS）后顺手修的项
+
+| 复审意见 | 处置 |
+|---|---|
+| 文案把 CSV 说成「留档」 | 已改：提示改为「合并不可撤销，动手前请先在应用内『导出加密备份（.maam）』」 |
+| 手工 singbox 节点按 label 归属不成立（Rust 返回 `[PROTOCOL] node.name`） | 已改：`looksLikeSingboxLink()` 识别并排除出顺序兜底；文档改为「对不上 → 保持未测 + unmatched 计数」；测试改为断言 unmatched |
+| 非规范写法（缺 scheme / 尾斜杠）规范化后 key 对不上 | 已修：`attributePoolResults` 增加按返回顺序回填（Rust `tasks` 保序）；补 2 条断言覆盖 |
+| 对照实验 C 用例失效、D 行数字与实测不符 | 已修：`cf.py` 的 C 用例改用完整函数体替换；全量重跑，下表数字为最新实测 |
+| `confirmApply` / `tzConfirm` 无超时、切 tab 仍「上膛」 | 已修：`enhanceTab.onDeselect` 清 `confirmApply` + `tzConfirm` |
+| `local:reset` 不清 `mergeInclude` | 已修 |
+| 空池早退不更新 `poolLastRunMs` | 已修 |
+| 无候选时命令面板 tz-apply 仍可点 | 已修：无剩余候选直接返回 |
+| 其余吹毛求疵（`pickDefaultKeep` 排序、差异预览缺列、`hasProExtensions` 副作用、CSV 公式注入、聚合全成功 message 取最新） | 未改，记为待办（不阻断） |
+
+## 对照实验
+
+脚本：`.workbuddy/tools/cf.py`（逐条回退单点改动 → 跑 `node .workbuddy/tests/local-enhance.test.mjs` → 记录变红断言 → 还原文件）。以下为最新一次全量实跑结果：
+
+| # | 回退的改动 | 结果 | 变红断言（实测） |
+|---|---|---|---|
+| A | 删掉 `poolTab.hidesNativeWebview: true` | 112/113 | `FAIL  poolTab.hidesNativeWebview = true` |
+| B | `test_proxy_pool` 的 `providerId: "generic"` → `"claude"` | 112/113 | `FAIL  test_proxy_pool 参数 providerId=generic` |
+| C | `maskProxy` 不再打码 | 108/113 | `FAIL  raw 节点带凭据打码`、`FAIL  界面不泄露代理密码（打码）`、`FAIL  maskProxy 遮 vless uuid 与 query password`、`FAIL  maskProxy 遮 socks5://user@host`、`FAIL  maskProxy 覆盖 ?token= / ?uuid= 并全局替换` |
+| D | `statusKey` 去掉 `${poolId}::` 前缀 | 107/113 | `FAIL  mapResultsToStatuses 订阅节点 key=pool::sub:n1`、`FAIL  端口范围 3 条结果聚合到 1 个节点`、`FAIL  顺序兜底：规范化后的返回仍归属到原节点` 等 6 条 |
+| E | `defaultIncluded` 放宽为「非 strong 都参与」（弱判据默认参与） | 98/113 | `FAIL  弱判据组默认不参与 -> 合并按钮提示删除 1 个 :: 合并重复账号（将删除 2 个）`、`FAIL  合并后快照账号剩 2 个（u1/u4） :: ["u1","u3","u4"]` 等 15 条 |
+| F | F2 写时区回传 `alias: account.alias ?? ""` | 112/113 | `FAIL  rename_account 的 alias 传空串（不关掉 auto_alias）` |
+| G | 去掉「写入前复查时区仍为空」 | 110/113 | `FAIL  复查：已被手工设时区的 t1 不被覆盖`、`FAIL  复查：只写仍为空的 t4 :: ["t1","t4"]`、`FAIL  复查：只测了 1 个账号的出口 IP` |
+| H | 去掉结果归属的顺序兜底 | 111/113 | `FAIL  顺序兜底：规范化后的返回仍归属到原节点`、`FAIL  范围+非规范写法：按展开顺序回填并聚合为失败` |
+| H2 | 端口范围展开不进 `ordered`（只保留精确/展开表） | 112/113 | `FAIL  范围+非规范写法：按展开顺序回填并聚合为失败` |
+| I | 去掉 F2 二次确认 | 112/113 | `FAIL  tz 第一次点击 -> 只进入二次确认，不调 invoke` |
+
+还原后复跑：`==== 113/113 PASS ====`。
+
+补充（历史实测、非脚本产出）：F1 的 `hidesNativeWebview` 缺失曾在实机复现「切 tab 后原生账号 webview 盖住 stage」。
+
+### 第 3 轮 PASS 之后的 delta（1 行）
+
+`socks://` 前缀归类：`looksLikeSingboxLink` 正则补 `socks` 分支（与 Rust `parse_manual_singbox_node` 对齐，否则该行不进 `ordered`、下标错位），断言相应加了 `socks://` 用例。
+
+## M5（E1 去官方化）核验
+
+**构建**：`env -u DIEHAO_SERVER_URL -u DIEHAO_PRO_PUBLIC_KEY_B64 -u MAAM_RELAY_URL npm run tauri -- build --debug --no-bundle --config src-tauri/tauri.desktop.conf.json`（`src-tauri/src/extensions_local/pro.env` 与 `.env.local` 均不存在 → `build.rs` 的 `inject_local_build_env` 不注入任何变量）。
+
+**静态**：
+- `grep -a -c "diehao.top" src-tauri/target/debug/multi-agent-account-manager.exe` → `0`
+- `grep -a -c "api.diehao.top" …exe` → `0`
+- `grep -o "diehao\.top" dist/assets/*.js` → 无输出
+- 源码：`hot_update.rs:88 server_base_url()` / `updater.rs:27,37,47,388` / `site_adapters.rs:24` 全部 `Url::parse(RAW_SERVER_URL)`，空串 → `None` → 官方端点（`/v1/telemetry/batch`、`/v1/announcements/latest`、`/v1/sponsors/latest`、`/v1/releases/latest`、`/v1/thanks/latest`、`/v1/policy/latest`、热更新）均无 URL 可用
+
+**运行时抓包**（构建产物 PID 72708，经记录型代理 `127.0.0.1:50999`，`HTTP(S)_PROXY` + `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--proxy-server=http://127.0.0.1:50999`）：
+- 代理日志（`.workbuddy/m5-proxy.log`）全程只有：`ipinfo.io:443`（我自己的 curl 自检，非应用）、`config.edge.skype.com:443` ×4、`edge.microsoft.com:443`（WebView2 运行时自身配置端点）
+- 应用全进程树（72708 + 5 个 msedgewebview2 子进程）20 秒连接采样：唯一 Established 连接是 `127.0.0.1:50999`（本机代理），无直连外网
+- 无 `diehao.top` / `api.diehao.top` / `/v1/telemetry/batch` / `/v1/announcements/latest` / `/v1/sponsors/latest` 请求
+
+**结论**：0 条官方服务请求；热更新无 URL 可拉（空串）；应用正常启动（窗口可见、进程存活）。
+
+## 已知限制 / 未覆盖
+
+- 修订（B1 组级开关、F2 二次确认、合并后重扫、顺序兜底归属）只跑了离线断言，**未在 dev 窗口重新点一遍实机**。
+- 手工 singbox 链接（`vless://…`）的节点测活结果无法回填（Rust 只返回 label），这些节点会一直显示「未测」，消息里报 unmatched。
+- F3 的自动测活（5min 定时）未做长时间实机观察，仅以逻辑断言覆盖条件分支（`poolAuto` / `poolActiveTab` / `visibilityState` / 间隔）。
+- F2 的 IP 服务不可配置（固定 ipinfo.io）；F2 开关（设计 §5 F2-1）未做。
+- 实机验证均在社区版 dev 构建（`npm run tauri -- dev`）下完成。
