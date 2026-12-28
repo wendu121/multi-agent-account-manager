@@ -263,6 +263,8 @@ test result: FAILED. 0 passed; 1 failed
 - `src-tauri/target/release/multi-agent-account-manager.exe`，64,026,112 bytes，PE subsystem=2（WINDOWS_GUI，无黑框）
 - 未重装：机器上仍为 0.9.17 构建（`D:\Users\sfkj\AppData\Local\Diehao\multi-agent-account-manager.exe`），需手动运行 0.9.18 安装包覆盖升级
 
+**CI 实跑（push 后）**：`git push --force-with-lease origin local-enhance`（`18089ff...6aa3b6b`）触发 local-ci run [52285043846](https://github.com/wendu121/multi-agent-account-manager/actions/runs/52285043846)（head `6aa3b6b`）→ **success**：`tsc --noEmit` ✓（15s）、`cargo test --lib (windows)` ✓（3m23s）。
+
 ## 已知限制 / 未覆盖
 
 - **#129 实机链路未跑**（见 M6「未执行」）：只验到判定层，导入→对话的端到端回归待在真样本上补。
