@@ -1,6 +1,6 @@
 # REVIEW.md — local-enhance 独立审议
 
-**结论（第 4 轮）：PASS** — 第 3 轮 PASS 后的 delta（`socks://` 归类补齐）已核实：工作区 `poolwatch.ts` 的 `looksLikeSingboxLink` 正则补 `socks` 分支（`/^(https?|socks|socks4a?|socks5h?)$/i`），与 Rust `parse_manual_singbox_node` 对齐；测试补 `socks://1.1.1.1:1080` 用例，实跑断言 113/113 PASS。无阻断项。第 4 轮短记录见文末「第 4 轮确认」。
+**结论（第 9 轮）：PASS** — 第 9 轮 delta（`VERIFICATION.md` 新增「M9 真实上游同步」一节，docs-only，+25 行）已逐条实测核实：上游 `f06b40e..1e1f28c` 11 提交 / 58 files +11903−1101；5 个本地提交重放到 `1e1f28c` 之上、reflog 无冲突；L2 numstat 24/1·1/1·4/1；净 diff 12 files +2152−3；`if became_authenticated {` 清理块上游未改（守卫 6023 / 调用 6057）；`src/extensions/index.ts` 上游未动；社区版判定链路与代码一致；`npx tsc --noEmit` 退出码 0；离线断言 124/124 PASS；`cargo test --lib` 247 passed。无阻断项，仅 2 条上游提交旁白性描述不准（`v0.9.17` tag 实不存在、CI 提交数为 6 非 9，建议项 S1/S2）。第 4 轮 PASS 记录保留在下方。
 
 > 第 3 轮结论 **PASS**（4 条小改逐条核实、`tsc` 0、断言 113/113、`cf.py` 十项对照一致）；第 2 轮 **PASS**（已解决第 1 轮阻断 B1）；第 1 轮 **BLOCK**（阻断 B1：F1 弱判据组默认参与删除、无组级开关）。前几轮记录原样保留在下方，作为处置对照。
 
@@ -447,5 +447,75 @@ fork 基线即 `f06b40e`、真实增量 0 → 文档「真实同步没有可演�
 - K/L/M/N 的 PASS 数 122/124、120/124、122/124、122/124 及变红断言名与实测逐条一致 ✔
 - `README-local.md` 的预览列说明、CSV 公式注入说明、间隔档位 1/5/15/30 与 `localStorage` 键 `local-enhance.poolIntervalMin` 与代码一致 ✔（README 列清单从「别名」起未列「保留」列，属既有写法延续，不阻断）
 - `VERIFICATION.md` 对 F1-4 / F3-3 / CSV 注入的描述与代码实现一致；已知限制同步更新为「间隔 1/5/15/30 分钟可配，默认 5 分钟」 ✔
+
+
+## 第 9 轮（M9 真实上游同步，docs-only）
+
+**结论：PASS** — 本轮只审 `VERIFICATION.md` 新增的「## M9 真实上游同步（v0.9.16 / v0.9.17，11 个提交，0 冲突）」一节（+25 行，位于「## 已知限制 / 未覆盖」之前）。逐条跑命令核对：上游区间 11 提交 / 58 files +11903−1101、rebase 后 5 个本地提交位于 `1e1f28c` 之上且 reflog 无冲突记录、L2 numstat 24/1·1/1·4/1、净 diff 12 files +2152−3、`if became_authenticated {` 清理块上游未改、`index.ts` 上游未动、社区版判定链路与代码一致、`tsc` 0、断言 124/124、`cargo test --lib` 247 passed。无阻断项；2 条上游提交的旁白性描述与 git 事实不符（`v0.9.17` tag 实不存在、CI 提交数为 6 非 9），列为建议项 S1/S2。
+
+### 9.1 审议范围
+
+| 项 | 实测 |
+| --- | --- |
+| 仓库 / 分支 | `E:/第二电脑/account diedao/multi-agent-account-manager` / `local-enhance` |
+| 本轮 delta | `git diff --stat VERIFICATION.md` → `1 file changed, 25 insertions(+)`；本轮无代码改动 |
+| 基线 | `upstream/main` = `1e1f28c`，`local-enhance` 已 rebase 到其上 |
+| 未审 | M1–M8（沿用第 8 轮 PASS） |
+
+### 9.2 实际执行的命令与真实输出
+
+| # | 命令 | 实测输出 |
+| --- | --- | --- |
+| 1 | `git log --oneline f06b40e..1e1f28c \| wc -l` / `head -1` | `11`；末条 `1e1f28c release: v0.9.17 支持 R2 预签名直连同步、快照 304 协商与最低版本升级提示` ✔ |
+| 2 | `git diff --shortstat f06b40e..1e1f28c` | `58 files changed, 11903 insertions(+), 1101 deletions(-)` ✔ |
+| 3 | `git log --oneline -7` | `332551c` / `5717be2` / `e9efb26` / `c95b381` / `4161234` 五个本地提交依次位于 `1e1f28c` 之上 ✔ |
+| 4 | `git reflog -15 --date=short` | `rebase (start): checkout upstream/main` → 5 条 `rebase (pick)` → `rebase (finish): returning to refs/heads/local-enhance`，无 conflict / `rebase --continue` 记录 → 0 冲突 ✔ |
+| 5 | `git diff --numstat upstream/main HEAD -- <3 个 L2 文件>` | `24 1 webview_lifecycle.rs`、`1 1 tauri.conf.json`、`4 1 index.ts` ✔ |
+| 6 | `git diff --shortstat upstream/main HEAD` | `12 files changed, 2152 insertions(+), 3 deletions(-)` ✔ |
+| 7 | `git diff f06b40e..1e1f28c -- src-tauri/tauri.conf.json` | 仅 2 处：`version` `"0.9.15"`→`"0.9.17"`；`bundle.targets` `["dmg","nsis"]`→`["dmg","nsis","deb","appimage"]`；CSP `connect-src` 行未出现在 diff ✔ |
+| 8 | `grep -c ipinfo.io src-tauri/tauri.conf.json` | `1` ✔ |
+| 9 | `git show f06b40e..1e1f28c --stat -- src/extensions/index.ts` | 空输出 ✔（上游未动） |
+| 10 | `git diff --numstat f06b40e..1e1f28c -- .../webview_lifecycle.rs` | `157 14` ✔（与文中 +157/−14 一致） |
+| 11 | `grep -n "should_clear_deferred_cookies\|became_authenticated && view_instance_id" .../webview_lifecycle.rs` | 守卫定义 `6023`、条件 `became_authenticated && view_instance_id > 0` 在 `6024`、调用点 `6057` ✔ |
+| 12 | `git show f06b40e:...webview_lifecycle.rs` vs `git show 1e1f28c:...` 的 `if became_authenticated {` 块 | 两版逐行一致（`invalidate_windows_protocol_cookie_cache` / `invalidate_sync_cookie_cache` / `clear_deferred_windows_cookies`），上游未改该块 ✔ |
+| 13 | `git diff f06b40e..1e1f28c -- .../webview_lifecycle.rs \| grep "^[+-].*fn "` | 新增 `set_desktop_resizing`、`fail_initial_proxy_load` 改动、`#[cfg(target_os = "linux")]` 分支，与文中描述一致 ✔ |
+| 14 | `ls src-tauri/src/extensions_local/mod.rs` | `No such file or directory`；`build.rs:292` 以该文件存在为 `has_local_extensions` 条件 → `false` ✔ |
+| 15 | `grep -n "has_local_extensions\|RAW_EDITION\|DIEHAO_EDITION\|fn current_edition" src-tauri/src/updater.rs src-tauri/build.rs` | `updater.rs:28 current_edition()`：`RAW_EDITION` 为 community/official 直接返回，否则 `cfg!(has_local_extensions) \|\| !RAW_SERVER_URL.trim().is_empty()` 才 official，否则 community；`DIEHAO_EDITION` 未设 → `RAW_EDITION=""`、`DIEHAO_SERVER_URL` 未设 → `RAW_SERVER_URL=""` → 落 `community` ✔ |
+| 16 | 遥测默认与生效条件 | `storage.rs:872 telemetry_enabled: true`（默认开）；上报入口 `session_manager/mod.rs:4859` 需 `official_server_url()`（`self_hosted_sync.rs:30`，要求 `RAW_OFFICIAL_SERVER_URL` 为 http(s)）才 `flush_telemetry_once`，社区版为空 → 不上报 ✔ |
+| 17 | `npx tsc --noEmit` | `TSC_EXIT=0` ✔ |
+| 18 | `node "E:/第二电脑/account diedao/.workbuddy/tests/local-enhance.test.mjs"` | 末行 `==== 124/124 PASS ====` ✔ |
+| 19 | `cargo test --lib --manifest-path src-tauri/Cargo.toml` | `test result: ok. 247 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.20s` ✔（沙箱对 `reg.exe` 的拦截仅出现在命令收尾 stderr 噪声，测试输出与退出码 0 不受影响） |
+| 20 | `#[test]` / `#[tokio::test]` 计数 `f06b40e` → `1e1f28c` → `HEAD` | `228 → 248 → 249`（上游 +20 条；lib 实跑 227→247）✔ |
+| 21 | `git status --short`（跑 cargo 前） | 仅 ` M VERIFICATION.md` ✔（跑 `cargo test` 后新增 197 个 `src-tauri/permissions/autogenerated/*.toml`，见 S3） |
+
+### 9.3 逐条核对 VERIFICATION.md 的 M9 陈述
+
+| 文中陈述 | 实测 | 判定 |
+| --- | --- | --- |
+| 上游 `f06b40e..1e1f28c` 共 11 个提交 | 11 | ✔ |
+| 58 files changed, +11903/−1101 | 完全一致 | ✔ |
+| 含 tag `v0.9.16`、`v0.9.16-community`、`v0.9.17` | 本地与 `git ls-remote --tags upstream` 均只有 `v0.9.16`、`v0.9.16-community`（同指 `8b4ee69`），**无 `v0.9.17` tag**（`git rev-parse v0.9.17` 报 unknown revision） | ✘ S1 |
+| 「v0.9.16（`2b15268`）」 | `2b15268` 是 v0.9.16 功能提交，`2d9706b` 才是 `release: v0.9.16`，tag 指向 `8b4ee69` | ✘ S1（措辞） |
+| 「其余 9 个为 CI 提交」 | 实测构成：`feat` 1（`2b15268`）、`release` 2（`2d9706b`/`1e1f28c`）、`fix(linux)` 2（`160f31a`/`a544bca`）、`ci` 6（`8b4ee69`/`7c05efd`/`1721d97`/`22b8536`/`5c9efc8`/`baefb00`） | ✘ S2 |
+| v0.9.16 要点（`check_ip_purity`、`src/proxy_geo.ts`、`tauri.linux.conf.json` 等） | 三者均存在；`check_ip_purity` 命中 `src-tauri/src/lib.rs` 与 `accounts_proxy.rs` | ✔ |
+| `src/extensions/index.ts` 上游未改 | `git show f06b40e..1e1f28c --stat --` 为空 | ✔ |
+| `tauri.conf.json` 仅 version + targets，CSP 行未变、`ipinfo.io` 计数 1 | diff 仅 2 行；`grep -c` = 1 | ✔ |
+| `webview_lifecycle.rs` +157/−14；`if became_authenticated {` 未动；守卫 6023、调用 6057 | 全部一致 | ✔ |
+| rebase 5 提交 0 冲突 | reflog 5 条 pick、无冲突记录 | ✔ |
+| `npx tsc --noEmit` → 0 | 0 | ✔ |
+| 断言 124/124 | 124/124 | ✔ |
+| `cargo test --lib` 247 passed、上游 +20（227→247） | 247 passed；`#[test]` 计数 +20 | ✔ |
+| 净 diff 12 files +2152/−3；L2 numstat 24/1、1/1、4/1 | 完全一致 | ✔ |
+| 社区版判定（无 `extensions_local/mod.rs`、`DIEHAO_EDITION` 未设、`RAW_SERVER_URL` 空 → community；遥测默认开仅 official 生效） | 与 `build.rs:292` / `updater.rs:28-40` / `self_hosted_sync.rs:30` / `storage.rs:872` 一致 | ✔ |
+| 冲突预算 0/3 | reflog 无冲突 | ✔ |
+
+**发现项（均非阻断）**：
+- **S1（建议）**：文中「共 11 个提交（含 tag `v0.9.16`、`v0.9.16-community`、`v0.9.17`）」不实——上游与本地均无 `v0.9.17` tag；`v0.9.16`/`v0.9.16-community` 指向 `8b4ee69`（非 `2b15268`/`2d9706b`）。建议改为「末条 `1e1f28c`（`release: v0.9.17`），上游已打 tag `v0.9.16` / `v0.9.16-community`」。
+- **S2（建议）**：文中「其余 9 个为 CI 提交」实为 6 个 `ci:` + 2 个 `fix(linux)` + 1 个 `release: v0.9.16`。不影响任何同步结论。
+- **S3（环境噪声，备查）**：本轮 `cargo test` 时 `build.rs` 重写了 `src-tauri/permissions/autogenerated/*.toml`（197 个文件，`git status` 报 M），`git diff --numstat -- src-tauri/permissions/autogenerated/` 输出 0 行，属纯 CRLF 行尾噪声、无内容差异；跑测试前 `git status --short` 仅 ` M VERIFICATION.md`。
+
+### 9.4 结论
+
+**PASS**。M9 一节的同步验证数字与状态描述（11 提交 / 58 files +11903−1101 / 0 冲突 / 5 提交重放 / L2 numstat 24·1·1·1·4·1 / 净 diff 12 files +2152−3 / 守卫 6023 与调用点 6057 / 社区版判定 / tsc 0 / 124/124 / cargo 247 passed）逐条实测一致，无阻断项。S1、S2 为上游提交旁白性描述与 git 事实不符，建议主 agent 顺手改一句，不影响本轮 PASS。
 
 <!-- reviewed-by: independent-subagent -->
