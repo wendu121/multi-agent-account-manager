@@ -393,4 +393,59 @@ fork 基线即 `f06b40e`、真实增量 0 → 文档「真实同步没有可演�
 2. 复现环境首次 `git rebase --continue` 因未配 committer 身份失败，补 `-c user.name/-c user.email` 后正常；属本地环境因素，与文档无关。
 3. 复现后已按同一套清理流程收尾：`os.rmdir` 只删 junction → `git worktree remove --force` → `git branch -D m7-sim-upstream m7-local`；主仓 `git status --short` 仅剩 ` M VERIFICATION.md`，`node_modules` 完好。
 
+## 第 8 轮（M8 设计欠项补齐）
+
+**结论：PASS** — 4 个文件改动全为 L0（`src/extensions/local/` + 文档），L2 仍 3/3；`npx tsc --noEmit` 退出码 0；离线断言 124/124；四条对照实验（K/L/M/N）逐一复现且与 `VERIFICATION.md` 记录一致；边界行为全部符合预期。无阻断项。
+
+### 8.1 改动范围与分级
+
+| 项 | 实测 |
+| --- | --- |
+| `git diff --name-only` | `README-local.md`、`VERIFICATION.md`、`src/extensions/local/csv.ts`、`src/extensions/local/index.ts`（4 个，与声称一致） |
+| `git diff --stat` | 4 files changed, 84 insertions(+), 8 deletions(-) |
+| HEAD | `26478d8`（`docs(local): VERIFICATION.md 记录 M7 上游同步演练…`） |
+| L2 计数 | 本轮未触碰任何 L2 文件；既有 L2 仍为 3 个（`src/extensions/index.ts`、`src-tauri/tauri.conf.json`、`src-tauri/src/session_manager/webview_lifecycle.rs`），3/3 未超限 |
+| 代码改动内容 | `csv.ts` 仅加 `FORMULA_LEAD` 正则与 `typeof value === "string"` 前置单引号；`index.ts` 仅加 `POOL_INTERVAL_OPTIONS_MIN`/`loadPoolIntervalMs`/`savePoolIntervalMs`/`poolLabel`、预览表 3 列、`local:pool-interval` 分支与命令面板一项、`poolAuto` 按钮文案动态化；无其它逻辑改动 |
+
+### 8.2 构建与测试
+
+| 命令 | 实测 |
+| --- | --- |
+| `npx tsc --noEmit` | `TSC_EXIT=0` |
+| `node "E:/第二电脑/account diedao/.workbuddy/tests/local-enhance.test.mjs"` | `==== 124/124 PASS ====`，`TEST_EXIT=0` |
+| 断言调用数 | 测试脚本 `check(` 出现 125 次（含函数定义 1 次）= 124 条；较 M7 的 113 条新增 11 条（预览 4 + CSV 3 + 间隔 4），与文档一致 |
+
+### 8.3 对照实验（逐个回退 → 跑测试 → 还原）
+
+每项前先备份源码、回退单点、跑全量断言、再从备份还原并用 `sha256sum` 核对与原工作区一致；全部还原后复跑 124/124。
+
+| # | 回退点 | 实测 PASS 数 | 变红断言（实测原文） | 与文档 |
+| --- | --- | --- | --- | --- |
+| K | 删掉 `csv.ts` 中前置单引号那一行 | 122/124 | `CSV 公式注入：= + - @ 开头的字符串前置单引号`、`CSV 公式注入：含逗号的公式值加引号且保留前置单引号` | ✔ 一致 |
+| L | 删掉预览表 3 个 `<th>` + 3 个 `<td>` | 120/124 | `差异预览含 时区/代理池/额度 三列`、`差异预览显示时区值 Asia/Tokyo`、`差异预览把 proxyPoolId 显示为池名 主力池`、`差异预览显示额度 42%` | ✔ 一致 |
+| M | `POOL_INTERVAL_OPTIONS_MIN` 改为 `[5]` | 122/124 | `间隔切换 5 -> 15 分钟并提示`、`间隔 30 后循环回 1 分钟` | ✔ 一致 |
+| N | 自动测活按钮文案写死「每 5 分钟」 | 122/124 | `间隔切换 5 -> 15 分钟并提示`、`间隔 30 后循环回 1 分钟` | ✔ 一致 |
+
+还原后：`csv.ts` sha256 `1a1fe6c0…`、`index.ts` sha256 `09d9ce74…`，与备份逐字节一致；`git diff --stat` 恢复为 4 files / 84+ 8-；复跑 `npx tsc --noEmit` 0、`124/124 PASS`。
+
+### 8.4 边界检查
+
+| 检查项 | 实测 |
+| --- | --- |
+| `csvCell(-5)` / `csvCell(-5.5)` | 数字 `-5` / `-5.5` 不加引号（输出 `-5` / `-5.5`）；字符串 `"-2"` → `'-2`；`"\tfoo"` → `'\tfoo`；`"\rfoo"` → `"'\rfoo"`（含 `\r` 走 CSV 引号包裹且保留前置 `'`）；`true` → `true` |
+| `localStorage` 在 Node 下 `undefined` | `typeof localStorage === "undefined"`，模块初始化不抛，`loadPoolIntervalMs()` 回落 5 分钟（按钮文案 `自动测活间隔：5 分钟`） |
+| 存储值异常/抛错 | 存 `"15"` → 15 分钟；存 `"7"`（不在档位）→ 回落 5 分钟；`getItem/setItem` 抛异常 → 捕获后回落 5 分钟，不抛 |
+| 循环逻辑 | `[1,5,15,30]`，`indexOf(5)=1` → 15 → 30 → `(3+1)%4=0` → 1 → 5，与实测 `5→15→30→1→5` 一致；若 `cur` 不在档位（`indexOf=-1`）则落到 `options[0]=1`，不会 `undefined` |
+| 定时器使用间隔 | 自动测活判断第 483 行 `Date.now() - state.poolLastRunMs < state.poolIntervalMs`，用的是可配状态而非硬编码 5 分钟 |
+| `poolLabel` 回落 | `snapshot.proxyPools` 缺失时 `(… ?? [])` 不抛，`proxyPoolId="ghost-pool"` 渲染为 `ghost-pool`（回落 id）；`proxyPoolId=""`/空 → `-`；命中时显示池名（`主力池`） |
+| 预览表列对齐 | 实际共 **9 列**（保留 / 别名 / 邮箱 / 分组 / 时区 / 代理池 / 额度 / 创建时间 / UUID），渲染 3 行数据时 `<th>` 9 个、`<td>` 27 个（9×3），表头与单元格逐列对齐；题述「8 列」为计数口径误差，非缺陷 |
+| 命令面板 | `getCommands` 新增 `{ label: "本地增强：切换自动测活间隔", tag: "池观测", action: "local:pool-interval" }`，`handleCommandAction` 有对应 `case`，返回 `true` 并 `rerender()` |
+
+### 8.5 文档一致性
+
+- 断言数 113→124（+11）与实测 124/124、新增 11 条断言一致 ✔
+- K/L/M/N 的 PASS 数 122/124、120/124、122/124、122/124 及变红断言名与实测逐条一致 ✔
+- `README-local.md` 的预览列说明、CSV 公式注入说明、间隔档位 1/5/15/30 与 `localStorage` 键 `local-enhance.poolIntervalMin` 与代码一致 ✔（README 列清单从「别名」起未列「保留」列，属既有写法延续，不阻断）
+- `VERIFICATION.md` 对 F1-4 / F3-3 / CSV 注入的描述与代码实现一致；已知限制同步更新为「间隔 1/5/15/30 分钟可配，默认 5 分钟」 ✔
+
 <!-- reviewed-by: independent-subagent -->

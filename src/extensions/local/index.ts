@@ -74,6 +74,32 @@ interface EnhanceState {
   poolActiveTab: string;
 }
 
+/** 自动测活间隔可选档位（分钟） */
+const POOL_INTERVAL_OPTIONS_MIN = [1, 5, 15, 30];
+const POOL_INTERVAL_STORAGE_KEY = "local-enhance.poolIntervalMin";
+
+function loadPoolIntervalMs(): number {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const min = Number(localStorage.getItem(POOL_INTERVAL_STORAGE_KEY));
+      if (POOL_INTERVAL_OPTIONS_MIN.includes(min)) return min * 60 * 1000;
+    }
+  } catch {
+    /* 存储不可用（Node 测试 / 隐私模式）时回落默认值 */
+  }
+  return 5 * 60 * 1000;
+}
+
+function savePoolIntervalMs(ms: number): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(POOL_INTERVAL_STORAGE_KEY, String(Math.round(ms / 60000)));
+    }
+  } catch {
+    /* 存不进去只影响下次启动的默认值，不影响本次 */
+  }
+}
+
 const state: EnhanceState = {
   groups: [],
   keep: new Map(),
@@ -92,7 +118,7 @@ const state: EnhanceState = {
   poolBusy: false,
   poolMessage: "",
   poolAuto: true,
-  poolIntervalMs: 5 * 60 * 1000,
+  poolIntervalMs: loadPoolIntervalMs(),
   poolLastRunMs: Date.now(),
   poolActiveTab: "",
 };
@@ -103,6 +129,13 @@ function providerNameMap(snapshot: ManagerSnapshot): Record<string, string> {
     map[p.id] = p.shortName || p.id;
   }
   return map;
+}
+
+function poolLabel(ctx: DesktopExtensionContext, poolId: string | null | undefined): string {
+  const id = (poolId ?? "").trim();
+  if (!id) return "-";
+  const pool = (ctx.snapshot.proxyPools ?? []).find((p) => p.id === id);
+  return pool?.name || id;
 }
 
 function keepOf(group: DupGroup): AccountRecord {
@@ -583,7 +616,8 @@ function renderPoolStage(ctx: DesktopExtensionContext): string {
       <p style="margin:0 0 12px;opacity:.75;">复用官方测速通道（test_proxy_pool）逐池测活，失效节点标红并显示最近失败原因。只读观测，<strong>不自动换 IP</strong>。</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
         ${btn("local:pool-test-all", state.poolBusy ? "正在测活…" : "全部测活", true)}
-        ${btn("local:pool-auto", state.poolAuto ? "自动测活：开（每 5 分钟）" : "自动测活：关（点击开启）")}
+        ${btn("local:pool-auto", state.poolAuto ? `自动测活：开（每 ${state.poolIntervalMs / 60000} 分钟）` : "自动测活：关（点击开启）")}
+        ${btn("local:pool-interval", `自动测活间隔：${state.poolIntervalMs / 60000} 分钟（点击切换）`)}
       </div>
       ${
         state.poolMessage
@@ -613,6 +647,9 @@ function renderGroupCard(ctx: DesktopExtensionContext, group: DupGroup): string 
           <td style="padding:6px 8px;">${esc(a.alias || "-")}</td>
           <td style="padding:6px 8px;">${esc(a.accountEmail || "-")}</td>
           <td style="padding:6px 8px;">${esc(a.groupName || "-")}</td>
+          <td style="padding:6px 8px;">${esc(a.timezone || "-")}</td>
+          <td style="padding:6px 8px;">${esc(poolLabel(ctx, a.proxyPoolId))}</td>
+          <td style="padding:6px 8px;">${esc(a.quotaText || "-")}</td>
           <td style="padding:6px 8px;">${esc(formatTime(a.createdAtMs))}</td>
           <td style="padding:6px 8px;font-family:ui-monospace,Consolas,monospace;font-size:11px;opacity:.7;">${esc(
             a.uuid.slice(0, 8)
@@ -648,6 +685,9 @@ function renderGroupCard(ctx: DesktopExtensionContext, group: DupGroup): string 
             <th style="padding:4px 8px;font-weight:500;">别名</th>
             <th style="padding:4px 8px;font-weight:500;">邮箱</th>
             <th style="padding:4px 8px;font-weight:500;">分组</th>
+            <th style="padding:4px 8px;font-weight:500;">时区</th>
+            <th style="padding:4px 8px;font-weight:500;">代理池</th>
+            <th style="padding:4px 8px;font-weight:500;">额度</th>
             <th style="padding:4px 8px;font-weight:500;">创建时间</th>
             <th style="padding:4px 8px;font-weight:500;">UUID</th>
           </tr>
@@ -779,6 +819,7 @@ const extension: DesktopExtension = {
       { label: "本地增强：按出口 IP 补时区", tag: "增强", action: "local:tz-apply" },
       { label: "本地增强：代理池全部测活", tag: "池观测", action: "local:pool-test-all" },
       { label: "本地增强：切换代理池自动测活", tag: "池观测", action: "local:pool-auto" },
+      { label: "本地增强：切换自动测活间隔", tag: "池观测", action: "local:pool-interval" },
     ];
     return items.filter((item) => !q || item.label.toLowerCase().includes(q));
   },
@@ -851,6 +892,16 @@ const extension: DesktopExtension = {
         state.poolAuto = !state.poolAuto;
         ctx.rerender();
         return true;
+      case "local:pool-interval": {
+        const cur = Math.round(state.poolIntervalMs / 60000);
+        const idx = POOL_INTERVAL_OPTIONS_MIN.indexOf(cur);
+        const next = POOL_INTERVAL_OPTIONS_MIN[(idx + 1) % POOL_INTERVAL_OPTIONS_MIN.length];
+        state.poolIntervalMs = next * 60 * 1000;
+        savePoolIntervalMs(state.poolIntervalMs);
+        state.poolMessage = `自动测活间隔已设为每 ${next} 分钟`;
+        ctx.rerender();
+        return true;
+      }
       case "local:tz-reset":
         state.tzCandidates = [];
         state.tzResults.clear();

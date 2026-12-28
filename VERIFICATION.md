@@ -17,7 +17,7 @@ L2 预算 3/3 已用满（M6 用的是 M5 前回收 `.gitignore` 腾出的名额
 
 ## 断言与验证方式
 
-- 离线断言：`.workbuddy/tests/local-enhance.test.mjs`（esbuild 打包 `src/extensions/local/index.ts`，stub 掉 `@tauri-apps/api/core` 的 `invoke` 与 `fetch`），**113 条**。
+- 离线断言：`.workbuddy/tests/local-enhance.test.mjs`（esbuild 打包 `src/extensions/local/index.ts`，stub 掉 `@tauri-apps/api/core` 的 `invoke` 与 `fetch`），**124 条**（M1–M4 时 113 条，M8 新增 11 条）。
 - 静态：`npx tsc --noEmit` 通过；`npm run build` 通过。
 - Rust：`cargo test --lib` → **227 passed; 0 failed**（含 M6 新增 1 条）。
 - 实机（dev 窗口 PID 59624 / hwnd 6554770，社区版构建）：
@@ -166,11 +166,32 @@ test result: FAILED. 0 passed; 1 failed
 **冲突预算核对**：2/3 个 L2 文件冲突，各 1 处、都是 1–3 行判定/配置行；L0 零冲突。按设计「连续 2 次冲突降级 patch / 3 次放弃」，本次为第 1 次（且是合成演练），未触发降级。
 **清理**：演练分支 `m7-local` / `m7-sim-upstream` 与临时 worktree 已删除，主仓 `local-enhance` 未受影响。
 
+## M8 设计欠项补齐（L0，纯 `src/extensions/local/`）
+
+| 欠项（出自设计/审议） | 改动 | 新增断言 |
+|---|---|---|
+| F1-4 差异预览缺列 | `renderGroupCard` 表加 3 列：时区、代理池（`proxyPoolId` → 池名，取不到回落 id）、额度 `quotaText`；`poolLabel()` 查 `snapshot.proxyPools` | 4 条（三列表头、Asia/Tokyo、主力池、42%） |
+| F3-3 间隔不可配 | `POOL_INTERVAL_OPTIONS_MIN = [1,5,15,30]`，`local:pool-interval` 按钮循环切换，`localStorage["local-enhance.poolIntervalMin"]` 持久化（Node/隐私模式 try-catch 回落 5 分钟）；按钮文案跟 `state.poolIntervalMs` 走；命令面板加一项 | 4 条（默认 5 分钟文案、5→15 且提示、30→1 循环、回到 5） |
+| CSV 公式注入（审议遗留） | `csvCell`：`typeof value === "string"` 且以 `= + - @ \t \r` 开头时前置 `'`（数字不加，`-5` 不变 `'-5`） | 3 条（四种前缀、数字/普通文本不受影响、含逗号时仍加引号） |
+
+合计断言 **113 → 124**，全绿；`npx tsc --noEmit` 0。
+
+**对照实验（M8，K/L/M/N）**（回退单点 → 跑 `node .workbuddy/tests/local-enhance.test.mjs` → 记变红断言 → 还原）：
+
+| # | 回退的改动 | 结果 | 变红断言（实测） |
+|---|---|---|---|
+| K | 删掉 `csvCell` 的前置单引号那行 | 122/124 | `FAIL CSV 公式注入：= + - @ 开头的字符串前置单引号`、`FAIL CSV 公式注入：含逗号的公式值加引号且保留前置单引号` |
+| L | 删掉预览表新增的 3 个 `<th>` + 3 个 `<td>` | 120/124 | `FAIL 差异预览含 时区/代理池/额度 三列`、`FAIL 差异预览显示时区值 Asia/Tokyo`、`FAIL 差异预览把 proxyPoolId 显示为池名 主力池`、`FAIL 差异预览显示额度 42%` |
+| M | `POOL_INTERVAL_OPTIONS_MIN` 改成 `[5]`（档位不可切） | 122/124 | `FAIL 间隔切换 5 -> 15 分钟并提示`、`FAIL 间隔 30 后循环回 1 分钟` |
+| N | 自动测活按钮文案写死「每 5 分钟」 | 122/124 | `FAIL 间隔切换 5 -> 15 分钟并提示`、`FAIL 间隔 30 后循环回 1 分钟` |
+
+还原后复跑：`==== 124/124 PASS ====`。
+
 ## 已知限制 / 未覆盖
 
 - **#129 实机链路未跑**（见 M6「未执行」）：只验到判定层，导入→对话的端到端回归待在真样本上补。
 - 修订（B1 组级开关、F2 二次确认、合并后重扫、顺序兜底归属）只跑了离线断言，**未在 dev 窗口重新点一遍实机**。
 - 手工 singbox 链接（`vless://…`）的节点测活结果无法回填（Rust 只返回 label），这些节点会一直显示「未测」，消息里报 unmatched。
-- F3 的自动测活（5min 定时）未做长时间实机观察，仅以逻辑断言覆盖条件分支（`poolAuto` / `poolActiveTab` / `visibilityState` / 间隔）。
+- F3 的自动测活（间隔 1/5/15/30 分钟可配，默认 5 分钟）未做长时间实机观察，仅以逻辑断言覆盖条件分支（`poolAuto` / `poolActiveTab` / `visibilityState` / 间隔）。
 - F2 的 IP 服务不可配置（固定 ipinfo.io）；F2 开关（设计 §5 F2-1）未做。
 - 实机验证均在社区版 dev 构建（`npm run tauri -- dev`）下完成。

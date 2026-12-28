@@ -2,8 +2,12 @@
 
 export type CsvValue = string | number | boolean | null | undefined;
 
+/** 电子表格公式注入防护：字符串以 = + - @ 或制表符/回车开头时前置单引号（数字不加，避免 -5 变成 '-5） */
+const FORMULA_LEAD = /^[=+\-@\t\r]/;
+
 export function csvCell(value: CsvValue): string {
-  const raw = value === null || value === undefined ? "" : String(value);
+  let raw = value === null || value === undefined ? "" : String(value);
+  if (typeof value === "string" && FORMULA_LEAD.test(raw)) raw = "'" + raw;
   return /[",\r\n]/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw;
 }
 
